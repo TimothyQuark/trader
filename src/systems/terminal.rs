@@ -114,7 +114,7 @@ impl Default for Terminal {
             right_sidebar_width,
 
             top_sidebar_text: "This is default text".to_string(),
-            bottom_sidebar_text: vec!["\n".to_string(); bottom_sidebar_height as usize],
+            bottom_sidebar_text: vec![String::new(); bottom_sidebar_height as usize],
             right_sidebar_text: vec![
                 "Right sidebar text (From Terminal)\n".to_string();
                 (terminal_height - bottom_sidebar_height - top_sidebar_height)
@@ -328,7 +328,7 @@ pub fn init_terminal(
     for line_idx in 0..terminal.bottom_sidebar_height as usize {
         let child_entity = commands
             .spawn((
-                Text2d::new("------------------------------------- Add log text here (Should not see this text)\n"),
+                Text2d::new("------------------------------------- Add log text here (Should not see this text)"),
                 default_text_style.clone(),
                 TextColor(Color::WHITE),
                 Transform {
@@ -641,6 +641,6 @@ pub fn update_sidebars(
         if idx >= terminal.bottom_sidebar_height as usize {
             break 'outer;
         }
-        terminal.bottom_sidebar_text[idx] = s.to_string() + "\n";
+        terminal.bottom_sidebar_text[idx] = s.to_string();
     }
 }

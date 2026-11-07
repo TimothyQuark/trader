@@ -1,5 +1,5 @@
 use crate::AppState;
-use bevy::prelude::*;
+use bevy::{picking::hover::Hovered, prelude::*, ui::Pressed, ui_widgets::Button};
 
 // Marker component for menu entities
 #[derive(Component)]
@@ -33,7 +33,7 @@ pub fn setup_main_menu(mut commands: Commands) {
             parent.spawn((
                 Text::new("TRADER"),
                 TextFont {
-                    font_size: 80.0,
+                    font_size: FontSize::Px(80.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -47,6 +47,7 @@ pub fn setup_main_menu(mut commands: Commands) {
             parent
                 .spawn((
                     Button,
+                    Hovered::default(),
                     Node {
                         width: Val::Px(200.0),
                         height: Val::Px(65.0),
@@ -62,7 +63,7 @@ pub fn setup_main_menu(mut commands: Commands) {
                     parent.spawn((
                         Text::new("New Game"),
                         TextFont {
-                            font_size: 32.0,
+                            font_size: FontSize::Px(32.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -73,6 +74,7 @@ pub fn setup_main_menu(mut commands: Commands) {
             parent
                 .spawn((
                     Button,
+                    Hovered::default(),
                     Node {
                         width: Val::Px(200.0),
                         height: Val::Px(65.0),
@@ -87,7 +89,7 @@ pub fn setup_main_menu(mut commands: Commands) {
                     parent.spawn((
                         Text::new("Quit"),
                         TextFont {
-                            font_size: 32.0,
+                            font_size: FontSize::Px(32.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -98,50 +100,52 @@ pub fn setup_main_menu(mut commands: Commands) {
 
 pub fn button_system(
     mut new_game_query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (Changed<Interaction>, With<NewGameButton>),
+        (&Hovered, Has<Pressed>, &mut BackgroundColor),
+        (With<NewGameButton>, Without<QuitButton>),
     >,
     mut quit_query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (
-            Changed<Interaction>,
-            With<QuitButton>,
-            Without<NewGameButton>,
-        ),
+        (&Hovered, Has<Pressed>, &mut BackgroundColor),
+        (With<QuitButton>, Without<NewGameButton>),
     >,
+    new_game_pressed: Query<(), (With<NewGameButton>, Added<Pressed>)>,
+    quit_pressed: Query<(), (With<QuitButton>, Added<Pressed>)>,
     mut next_state: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     // Handle New Game button
-    for (interaction, mut color) in &mut new_game_query {
-        match *interaction {
-            Interaction::Pressed => {
+    for (hovered, pressed, mut color) in &mut new_game_query {
+        match (hovered.get(), pressed) {
+            (_, true) => {
                 color.0 = Color::srgb(0.35, 0.75, 0.35);
-                next_state.set(AppState::NewGame);
             }
-            Interaction::Hovered => {
+            (true, false) => {
                 color.0 = Color::srgb(0.35, 0.35, 0.35);
             }
-            Interaction::None => {
+            (false, false) => {
                 color.0 = Color::srgb(0.25, 0.25, 0.25);
             }
         }
     }
+    if !new_game_pressed.is_empty() {
+        next_state.set(AppState::NewGame);
+    }
 
     // Handle Quit button
-    for (interaction, mut color) in &mut quit_query {
-        match *interaction {
-            Interaction::Pressed => {
+    for (hovered, pressed, mut color) in &mut quit_query {
+        match (hovered.get(), pressed) {
+            (_, true) => {
                 color.0 = Color::srgb(0.75, 0.35, 0.35);
-                exit.write(AppExit::Success);
             }
-            Interaction::Hovered => {
+            (true, false) => {
                 color.0 = Color::srgb(0.35, 0.35, 0.35);
             }
-            Interaction::None => {
+            (false, false) => {
                 color.0 = Color::srgb(0.25, 0.25, 0.25);
             }
         }
+    }
+    if !quit_pressed.is_empty() {
+        exit.write(AppExit::Success);
     }
 }
 

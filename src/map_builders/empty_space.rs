@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use rand::{
-    distr::weighted::WeightedIndex, prelude::*, rngs::SmallRng, seq::IteratorRandom, Rng,
+    distr::weighted::WeightedIndex, prelude::*, rngs::StdRng, seq::IteratorRandom, RngExt,
     SeedableRng,
 };
 
@@ -49,8 +49,7 @@ impl EmptySpaceBuilder {
     }
 
     fn build(&mut self) {
-        let mut rng = SmallRng::from_rng(&mut rand::rng());
-        // let mut rng = SmallRng::seed_from_u64(100); // Static seed
+        let mut rng = StdRng::from_rng(&mut rand::rng());
 
         // Create edge of map (explicit so player knows)
         self.room = Rect::new(1, 1, self.map.width as i32 - 4, self.map.height as i32 - 4);
@@ -67,7 +66,7 @@ impl EmptySpaceBuilder {
         // println!("Number of planets generated: {}", num_planets);
         // Planets must be inside of system wall (-2) and min 2 tiles away from star (3)
         let allowed_r = (3i32..i32::min(center_x - 2, center_y - 2)).collect::<Vec<_>>();
-        let radii = allowed_r.iter().choose_multiple(&mut rng, num_planets);
+        let radii = allowed_r.iter().sample(&mut rng, num_planets);
         for &r in radii {
             let angle: f64 = rng.random_range(0.0..360.0);
             let planet_x: i32 = center_x + angle.cos().round() as i32 * r;

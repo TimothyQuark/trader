@@ -4,8 +4,8 @@ use bevy::color::palettes::basic;
 use bevy::color::palettes::css;
 use bevy::prelude::{Commands, Name};
 
-use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
 use crate::components::common::DeleteOnNewLevel;
 use crate::components::ships::ShipStats;
@@ -57,7 +57,7 @@ impl RandomTable {
         self
     }
 
-    pub fn roll(&self, rng: &mut SmallRng) -> String {
+    pub fn roll(&self, rng: &mut StdRng) -> String {
         if self.total_weight == 0 {
             return "None".to_string();
         }
@@ -108,7 +108,7 @@ pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_dept
     let mut spawn_points: HashMap<usize, String> = HashMap::new();
     let mut areas: Vec<usize> = Vec::from(area);
 
-    let mut rng = SmallRng::from_rng(&mut rand::rng());
+    let mut rng = StdRng::from_rng(&mut rand::rng());
     let num_spawns = i32::min(
         areas.len() as i32,
         rng.random_range(1..MAX_PIRATES + 3) + (map_depth - 1) - 3,

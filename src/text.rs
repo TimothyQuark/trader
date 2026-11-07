@@ -18,23 +18,14 @@ pub struct DefaultTextStyle(pub TextFont);
 pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
     let font = assets.load(FONT_PATH);
     TextFont {
-        font,
+        font: font.into(),
         // Font size is not in pixels, or there is padding between sections. Hence, smaller than TILESIZE, this was fitted manually
-        font_size: FONT_SIZE,
+        font_size: FontSize::Px(FONT_SIZE),
         ..Default::default()
     }
 }
 
 pub fn char_to_cp437(glyph: char) -> usize {
-    // match glyph {
-    //     '@' => 64,
-    //     '!' => 33,
-    //     '¡' => 173,
-    //     'o' => 111,
-    //     'g' => 103,
-    //     _ => panic!("Spriteindex not defined for this char: {}", glyph),
-    // }
-
     match glyph {
         '☺' => 1,
         '☻' => 2,

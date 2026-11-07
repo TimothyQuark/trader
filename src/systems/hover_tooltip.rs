@@ -201,8 +201,8 @@ fn show_entity_info(
         .spawn((
             Text2d::new(tooltip_text),
             TextFont {
-                font,
-                font_size: FONT_SIZE,
+                font: font.into(),
+                font_size: FontSize::Px(FONT_SIZE),
                 ..default()
             },
             TextColor(Color::WHITE),
@@ -248,8 +248,8 @@ fn show_tiletype(
         .spawn((
             Text2d::new(text),
             TextFont {
-                font,
-                font_size: FONT_SIZE,
+                font: font.into(),
+                font_size: FontSize::Px(FONT_SIZE),
                 ..default()
             },
             TextColor(Color::WHITE),

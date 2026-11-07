@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
-use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
 use crate::{
     components::{
@@ -75,7 +75,7 @@ pub fn delete_the_dead(
 
     // println!("Deleting the Dead!");
 
-    let mut rng = SmallRng::from_rng(&mut rand::rng());
+    let mut rng = StdRng::from_rng(&mut rand::rng());
 
     for (entity, ship_stats, pos, player, name, pirate) in ship_query.iter() {
         if let Some(_) = player {
