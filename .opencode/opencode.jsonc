@@ -27,7 +27,7 @@
     // Default: ask
     {"action": "shell", "resource": "*", "effect": "ask"},
 
-    // Explicit
+    // Explicit allow
     {"action": "shell", "resource": "git status *", "effect": "allow"},
     {"action": "shell", "resource": "git diff *", "effect": "allow"},
     {"action": "shell", "resource": "git log *", "effect": "allow"},
@@ -43,6 +43,10 @@
     {"action": "shell", "resource": "tail *", "effect": "allow"},
     {"action": "shell", "resource": "sort *", "effect": "allow"},
     {"action": "shell", "resource": "wc *", "effect": "allow"},
+
+    // Explicitly allow webfetch for these websites
+    {"action": "webfetch", "resource": "https://docs.rs/*", "effect": "allow"},
+    {"action": "webfetch", "resource": "https://bevy.org/learn/*", "effect": "allow"},
 
     // Explicit ask
     {"action": "shell", "resource": "echo *>", "effect": "ask"},
