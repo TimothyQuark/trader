@@ -7,8 +7,9 @@ use crate::{
     components::{
         combat::SufferDamage,
         common::GameName,
+        inventory::Inventory,
         map::Position,
-        ships::{Pirate, Player, Ship, ShipStats},
+        ships::{Player, Ship, ShipStats},
     },
     spawner::spawn_debris,
     AppState,
@@ -64,7 +65,7 @@ pub fn delete_the_dead(
             &Position,
             Option<&Player>,
             &GameName,
-            Option<&Pirate>,
+            Option<&Inventory>,
         ),
         With<Ship>,
     >,
@@ -77,8 +78,13 @@ pub fn delete_the_dead(
 
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
-    for (entity, ship_stats, pos, player, name, pirate) in ship_query.iter() {
-        if let Some(_) = player {
+    for (entity, ship_stats, pos, player, name, inventory) in ship_query.iter() {
+        // Quick exit condition
+        if ship_stats.curr_health > 0 {
+            continue;
+        }
+
+        if player.is_some() {
             if ship_stats.curr_health < 1 {
                 println!("The player has died! Game over");
                 let s = format!("You have died! Game Over");
@@ -86,20 +92,17 @@ pub fn delete_the_dead(
                 next_state.set(AppState::GameOver);
                 return;
             }
-        } else if ship_stats.curr_health < 1 {
-            println!("Deleting entity {} with subzero health", entity.index());
-            commands.entity(entity).despawn();
-            let s = format!("The {} has died", name.name);
-            log.new_log(s, time.tick);
+        }
 
-            // Check if pirate. Chance to spawn debris that can be looted for items
-            if let Some(_) = pirate {
-                if rng.random_bool(0.5) {
-                    println!("Pirate has spawned debris!");
-                    spawn_debris(&mut commands, pos.x, pos.y);
-                }
+        // If ship with inventory dies, chance for cargo to survive as debris
+        if let Some(inventory) = inventory {
+            if let Some(contents) = inventory.surviving_cargo(&mut rng) {
+                spawn_debris(&mut commands, pos.x, pos.y, contents);
             }
         }
+
+        log.new_log(format!("The {} has died", name.name), time.tick);
+        commands.entity(entity).despawn();
     }
 
     // Transition to next state, IncrementTime

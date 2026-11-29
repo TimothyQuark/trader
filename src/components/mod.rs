@@ -9,3 +9,5 @@ pub mod common;
 pub mod combat;
 
 pub mod timers;
+
+pub mod inventory;

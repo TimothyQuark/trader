@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::components::{
     common::GameName,
+    inventory::Inventory,
     map::Position,
     rendering::Renderable,
     ships::{Player, Ship, ShipStats},
@@ -46,5 +47,6 @@ pub fn init_player(mut commands: Commands) {
             ranged_dmg: 1,
         })
         .insert(HealthTimer { turns: 0 })
+        .insert(Inventory::default())
         .id();
 }

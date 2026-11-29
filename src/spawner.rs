@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
+use bevy::prelude::*;
+
 use bevy::color::palettes::basic;
 use bevy::color::palettes::css;
-use bevy::prelude::{Commands, Name};
 
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -12,6 +13,7 @@ use crate::components::ships::ShipStats;
 use crate::components::timers::WaitTimer;
 use crate::components::{
     common::GameName,
+    inventory::{Debris, Inventory, ItemKind},
     map::{BlockTile, Position},
     rendering::Renderable,
     ships::{Pirate, Ship},
@@ -19,7 +21,10 @@ use crate::components::{
 use crate::geometry::Rect;
 use crate::systems::map::{Map, MapTileType};
 
-const MAX_PIRATES: i32 = 4;
+// Max number of spawns before modification, should eventually be broken down
+// into items and ships and  clearly map to map depth
+// const MAX_SPAWNS: i32 = 7;
+const MAX_SPAWN: i32 = 10;
 
 pub struct RandomEntry {
     name: String,
@@ -77,17 +82,14 @@ impl RandomTable {
     }
 }
 
-fn room_table(_map_depth: i32) -> RandomTable {
+fn room_table(map_depth: i32) -> RandomTable {
     RandomTable::new()
         .add("Small Pirate", 10)
-        .add("Big Pirate", 2)
+        .add("Big Pirate", 2 + map_depth)
         .add("Debris", 1)
-    // .add("Goblin", 10)
-    // // .add("Orc", 1 + map_depth)
-    // .add("Orc", 10)
-    // .add("Health Potion", 7)
 }
 
+/// Spawn a room, including attached entities
 pub fn spawn_room(commands: &mut Commands, room: &Rect, map: &Map, map_depth: i32) {
     let mut possible_targets: Vec<usize> = Vec::new();
 
@@ -100,9 +102,11 @@ pub fn spawn_room(commands: &mut Commands, room: &Rect, map: &Map, map_depth: i3
         }
     }
 
+    // Each room spawns its own entities
     spawn_region(commands, &possible_targets, &map, map_depth);
 }
 
+/// Spawn entities inside a region
 pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_depth: i32) {
     let spawn_table = room_table(map_depth);
     let mut spawn_points: HashMap<usize, String> = HashMap::new();
@@ -111,13 +115,13 @@ pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_dept
     let mut rng = StdRng::from_rng(&mut rand::rng());
     let num_spawns = i32::min(
         areas.len() as i32,
-        rng.random_range(1..MAX_PIRATES + 3) + (map_depth - 1) - 3,
+        rng.random_range(1..MAX_SPAWN) + (map_depth - 1) - 3,
     );
     if num_spawns == 0 {
         return;
     }
 
-    // Spawn ships
+    // Spawn entities listed in spawn_table (currently only really pirates and debris)
     for _ in 0..num_spawns {
         let array_index = if areas.len() == 1 {
             0usize
@@ -142,7 +146,7 @@ fn spawn_random_entity(commands: &mut Commands, spawn: &(&usize, &String), map: 
     match spawn.1.as_ref() {
         "Small Pirate" => spawn_small_pirate(commands, x, y),
         "Big Pirate" => spawn_big_pirate(commands, x, y),
-        "Debris" => spawn_debris(commands, x, y),
+        "Debris" => spawn_debris(commands, x, y, Inventory::default()), // Spawned debris is empty, in future spawn rare items
         "None" => {}
         _ => {
             panic!("Attempting to spawn unknown entity: {}", spawn.1);
@@ -152,7 +156,25 @@ fn spawn_random_entity(commands: &mut Commands, spawn: &(&usize, &String), map: 
     // println!("Spawned a {}", spawn.1);
 }
 
-fn pirate<S: ToString>(commands: &mut Commands, x: i32, y: i32, glyph: char, name: S) {
+fn pirate(commands: &mut Commands, x: i32, y: i32, variant: Pirate) {
+    let mut rng = StdRng::from_rng(&mut rand::rng());
+
+    let (glyph, name) = match variant {
+        Pirate::Small => ('p', "Small Pirate"),
+        Pirate::Big => ('P', "Big Pirate"),
+    };
+
+    // Randomly roll inventory
+    let mut cargo = roll_pirate_cargo(&mut rng);
+
+    // Populate hidden inventory
+    match variant {
+        Pirate::Small => {}
+        Pirate::Big => {
+            cargo.add_hidden(ItemKind::RepairKit, 1);
+        }
+    }
+
     commands
         .spawn_empty()
         .insert(DeleteOnNewLevel)
@@ -163,7 +185,7 @@ fn pirate<S: ToString>(commands: &mut Commands, x: i32, y: i32, glyph: char, nam
             bg: None,
             render_order: 2,
         })
-        .insert(Pirate)
+        .insert(variant)
         .insert(Ship)
         .insert(GameName {
             name: name.to_string(),
@@ -187,36 +209,72 @@ fn pirate<S: ToString>(commands: &mut Commands, x: i32, y: i32, glyph: char, nam
             melee_dmg: 1,
             ranged_speed: 20,
             ranged_dmg: 1,
-        });
+        })
+        .insert(cargo); // Inventory
 }
 
 fn spawn_small_pirate(commands: &mut Commands, x: i32, y: i32) {
     // TODO: Give pirates small random values to their stats, i.e. change function arguments of pirate
     // to accept range of values
-    pirate(commands, x, y, 'p', "Small Pirate");
+    pirate(commands, x, y, Pirate::Small);
 }
 
 fn spawn_big_pirate(commands: &mut Commands, x: i32, y: i32) {
-    pirate(commands, x, y, 'P', "Small Pirate");
+    pirate(commands, x, y, Pirate::Big);
+}
+
+fn roll_pirate_cargo(rng: &mut StdRng) -> Inventory {
+    let mut cargo = Inventory::default();
+
+    if rng.random_bool(0.40) {
+        cargo.add(ItemKind::Spices, rng.random_range(1..=3));
+    }
+    if rng.random_bool(0.25) {
+        cargo.add(ItemKind::Plastics, rng.random_range(1..=2));
+    }
+
+    cargo
 }
 
 /// Spawn debris at given location. Public since other systems can spawn debris
-pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32) {
-    commands
-        .spawn_empty()
-        .insert(DeleteOnNewLevel)
-        .insert(Position { x, y })
-        .insert(Renderable {
-            glyph: 'º',
-            fg: css::GOLD.into(),
-            bg: None,
-            render_order: 3,
-        })
-        .insert(GameName {
-            name: "Debris".to_string(),
-            l_name: Some("Ship Debris".to_string()),
-        })
-        .insert(Name::new("Debris".to_string()));
+pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventory) {
+    commands.queue(move |world: &mut World| {
+        let mut piles = world.query_filtered::<(&Position, &mut Inventory), With<Debris>>();
+
+        for (pos, mut existing_inventory) in piles.iter_mut(world) {
+            if pos.x == x && pos.y == y {
+                existing_inventory.merge(inventory);
+
+                println!(
+                    "Merged debris together instead of new debris at {}, {}",
+                    x, y
+                );
+                println!("{:#?}", existing_inventory);
+                return;
+            }
+        }
+
+        println!("Spawned new debris at {}, {}", x, y);
+        println!("{:#?}", inventory);
+
+        world.spawn((
+            Debris,
+            DeleteOnNewLevel,
+            Position { x, y },
+            Renderable {
+                glyph: 'º',
+                fg: css::GOLD.into(),
+                bg: None,
+                render_order: 3,
+            },
+            GameName {
+                name: "Debris".to_string(),
+                l_name: Some("Space Debris".to_string()),
+            },
+            Name::new("Debris"),
+            inventory,
+        ));
+    });
 }
 
 // fn health_potion(commands: &mut Commands, x: i32, y: i32) {
