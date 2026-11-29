@@ -44,8 +44,6 @@ use systems::{
     time::{increment_time, GameTime},
 };
 
-use crate::utilities::new_game;
-
 mod geometry;
 mod spawner;
 mod text;
@@ -101,7 +99,6 @@ fn main() {
         .add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
         .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
         .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
-        // .add_systems(PostStartup, new_game)
         // Render Systems (run every frame in Update schedule)
         // .add_systems(Update, bevy::window::close_on_esc)
         .add_systems(Update, (render_terminal, update_sidebars, map_indexing))

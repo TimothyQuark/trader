@@ -44,8 +44,6 @@ pub fn melee_combat_system(
 
             let damage = i32::max(0, ship_stats.melee_dmg as i32 - t_status.armor as i32);
             let t_name_clone = t_name.name.clone();
-            // Drop the immutable borrow by moving out of the scope
-            drop((t_status, t_name)); // TODO: I really don't like this, there has to be a more Rusty way to solve this mutability problem with target_q
 
             if damage == 0 {
                 // println!(

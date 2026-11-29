@@ -2,10 +2,6 @@ use bevy::prelude::*;
 
 use crate::AppState;
 
-enum InventoryActions {
-    ExitInventory,
-}
-
 /// System responsible for drawing the Inventory Menu, as well as processing user input while
 /// in the Inventory Menu
 pub fn inventory_menu(

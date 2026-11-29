@@ -183,7 +183,7 @@ fn show_entity_info(
         lines.push("(Player)".to_string());
     }
 
-    if (multi_entities) {
+    if multi_entities {
         lines.push("(Click for more Info)".to_string());
     }
 

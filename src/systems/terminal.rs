@@ -18,7 +18,7 @@ use crate::components::{
     ships::{Player, ShipStats},
 };
 use crate::text::char_to_cp437;
-use crate::text::{default_textstyle, DefaultTextStyle};
+use crate::text::default_textstyle;
 
 // Layer order for different entities. Tiles at the back, text at the front
 
@@ -215,10 +215,7 @@ pub fn init_terminal(
         TextureAtlasLayout::from_grid(UVec2::new(20, 20), 16, 16, None, None);
     let texture_atlas_layout_handle = texture_atlas_layouts.add(texture_atlas_layout);
 
-    // Load the default font and text style, and add as a resource.
-    // Note that resources may not be accessible to startup systems.
     let default_text_style = default_textstyle(assets);
-    commands.insert_resource(DefaultTextStyle(default_text_style.clone()));
 
     // Spawn the Terminal Tile entities, which will be used to draw terminal contents
     // (terminal_tiles) to the screen

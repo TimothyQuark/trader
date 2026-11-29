@@ -1,4 +1,3 @@
-use crate::AppState;
 use bevy::prelude::*;
 
 use crate::components::rendering::MainCamera;
@@ -36,10 +35,4 @@ pub fn convert_cursor_to_world_coords(
         // Cursor is not inside the window
         None
     }
-}
-
-/// Utility function that runs after Startup to start the game
-pub fn new_game(mut next_state: ResMut<NextState<AppState>>) {
-    println!("Starting a new game!");
-    next_state.set(AppState::NextLevel);
 }

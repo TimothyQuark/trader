@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use rand::SeedableRng;
 
 use crate::{
     components::{

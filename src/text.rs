@@ -10,10 +10,6 @@ pub const FONT_SIZE: f32 = 14.0;
 /// Default Font used by Dworld
 // pub struct DefaultFont(pub Handle<Font>);
 
-/// Default TextStyle used by DWorld
-#[derive(Resource)]
-pub struct DefaultTextStyle(pub TextFont);
-
 /// Loads the default font in DWorld, and returns the default text style
 pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
     let font = assets.load(FONT_PATH);
