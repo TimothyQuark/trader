@@ -97,7 +97,6 @@ pub enum TransferError {
 }
 
 impl Inventory {
-
     // Returns a new inventory object
     pub fn with_capacity(capacity: u32) -> Self {
         Self {

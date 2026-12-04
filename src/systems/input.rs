@@ -2,11 +2,13 @@ use bevy::prelude::*;
 
 use crate::components::{
     combat::WantsToMelee,
+    inventory::{Debris, Inventory},
     map::Position,
     ships::{Player, Ship, ShipStats},
     timers::WaitTimer,
 };
 use crate::systems::{
+    inventory::PickupDraft,
     map::{Map, MapTileType},
     terminal::GameLog,
 };
@@ -27,13 +29,14 @@ enum PlayerAction {
 /// System which checks if there was any keyboard/mouse input
 pub fn player_input(
     mut last_time: Local<f64>, // Local variables are kept between System calls, Bevy is cool!
-    commands: Commands,
+    mut commands: Commands,
     time: Res<Time>,          // Bevy time
     game_time: Res<GameTime>, // Game time in turns
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<Map>,
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
+    debris: Query<(Entity, &Position, &Inventory), (With<Debris>, Without<Ship>)>,
     // mut key_evr: EventReader<KeyboardInput>, // Used for debugging // input::{keyboard::KeyboardInput, ButtonState},
     mut set: ParamSet<(
         //p0: player, p1: other ships
@@ -128,6 +131,27 @@ pub fn player_input(
         moved = try_enter_location(&map, &mut log, &game_time, &mut set);
     } else if keys.just_pressed(KeyCode::KeyI) {
         moved = PlayerAction::OpenInventoryMenu;
+    } else if keys.just_pressed(KeyCode::KeyG) {
+        let player_query = set.p0();
+        let (_, player_position, _, _) = player_query.single().unwrap();
+        if let Some((entity, _, stock)) = debris.iter().find(|(_, pos, _)| *pos == player_position)
+        {
+            if stock.stacks().is_empty() {
+                commands
+                    .entity(entity)
+                    .insert(crate::spawner::debris_appearance(true));
+            }
+            commands.spawn((
+                PickupDraft::new(entity, stock),
+                DespawnOnExit(AppState::InventoryMenu),
+            ));
+            moved = PlayerAction::OpenInventoryMenu;
+        } else {
+            log.new_log(
+                "There's nothing to pick up here.".to_owned(),
+                game_time.tick,
+            );
+        }
     }
 
     // Used for debugging, to figure out what a key is

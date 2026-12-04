@@ -32,7 +32,7 @@ use systems::{
     hover_tooltip::{map_tooltip, run_map_tooltip},
     // debugging::debug_states,
     input::player_input,
-    inventory::{inventory_menu_input, setup_inventory_menu},
+    inventory::{inventory_menu_input, refresh_pickup_labels, setup_inventory_menu},
     main_menu::{button_system, cleanup_menu, setup_main_menu},
     map::init_map,
     map_indexing::map_indexing,
@@ -108,7 +108,9 @@ fn main() {
         .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
         .add_systems(
             Update,
-            inventory_menu_input.run_if(in_state(AppState::InventoryMenu)),
+            (inventory_menu_input, refresh_pickup_labels)
+                .chain()
+                .run_if(in_state(AppState::InventoryMenu)),
         )
         // Game Systems
         // TODO: On new game, clear the World

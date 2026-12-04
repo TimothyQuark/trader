@@ -235,12 +235,35 @@ fn roll_pirate_cargo(rng: &mut StdRng) -> Inventory {
     cargo
 }
 
-/// Spawn debris at given location. Public since other systems can spawn debris
+// Debris that has been searched and is empty is marked as such
+pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
+
+    let (name, long_name, color) = if looted {
+        ("Looted Debris", "Looted Space Debris", css::GRAY)
+    } else {
+        ("Debris", "Space Debris", css::GOLD)
+    };
+    (
+        Renderable {
+            glyph: 'º',
+            fg: color.into(),
+            bg: None,
+            render_order: 3,
+        },
+        GameName {
+            name: name.to_owned(),
+            l_name: Some(long_name.to_owned()),
+        },
+        Name::new(name),
+    )
+}
+
+// Spawn debris at given location. Public since other systems can spawn debris
 pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventory) {
     commands.queue(move |world: &mut World| {
-        let mut piles = world.query_filtered::<(&Position, &mut Inventory), With<Debris>>();
+        let mut piles = world.query_filtered::<(Entity, &Position, &mut Inventory), With<Debris>>();
 
-        for (pos, mut existing_inventory) in piles.iter_mut(world) {
+        for (entity, pos, mut existing_inventory) in piles.iter_mut(world) {
             if pos.x == x && pos.y == y {
                 existing_inventory.merge(inventory);
 
@@ -249,6 +272,9 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
                     x, y
                 );
                 println!("{:#?}", existing_inventory);
+                if !existing_inventory.stacks().is_empty() {
+                    world.entity_mut(entity).insert(debris_appearance(false));
+                }
                 return;
             }
         }
@@ -260,17 +286,7 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
             Debris,
             DeleteOnNewLevel,
             Position { x, y },
-            Renderable {
-                glyph: 'º',
-                fg: css::GOLD.into(),
-                bg: None,
-                render_order: 3,
-            },
-            GameName {
-                name: "Debris".to_string(),
-                l_name: Some("Space Debris".to_string()),
-            },
-            Name::new("Debris"),
+            debris_appearance(false),
             inventory,
         ));
     });
