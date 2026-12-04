@@ -597,17 +597,21 @@ mod tests {
             .single(world)
             .unwrap();
         let mut cargo = Inventory::with_capacity(1000);
+        cargo.credits = 1000;
         cargo.add(ItemKind::RepairKit, 3);
         cargo.add(ItemKind::Scrap, 2);
         world.entity_mut(player).insert(cargo);
 
-        let headings = "| Item | Qty. | Total Credits | Total Weight | Credits | Weight |";
-        for (rows, capacity) in [
+        let headings = "| Item | Qty. | Total ☼ | Total Weight | ☼ | Weight |";
+        for (rows, summary) in [
             (
                 "| Repair Kit | 3 | 300 | 75 | 100 | 25 | | Scrap | 2 | 20 | 20 | 10 | 10 |",
-                "Storage Capacity: 95 / 1000",
+                "☼1000   Storage Capacity: 95 / 1000",
             ),
-            ("Your cargo hold is empty.", "Storage Capacity: 0 / 1000"),
+            (
+                "Your cargo hold is empty.",
+                "☼0   Storage Capacity: 0 / 1000",
+            ),
         ] {
             let tooltip = app.world_mut().spawn(MouseTooltip).id();
             tap(&mut app, KeyCode::KeyI);
@@ -627,7 +631,7 @@ mod tests {
                     text.0.as_str()
                 })
                 .collect();
-            for label in ["Ship Cargo", capacity, "D: Drop cargo   Esc: Close"] {
+            for label in ["Ship Cargo", summary, "D: Drop cargo   Esc: Close"] {
                 assert!(labels.contains(&label), "missing {label}");
             }
             let (grid, children) = world
@@ -682,6 +686,7 @@ mod tests {
             .single(world)
             .unwrap();
         let mut cargo = Inventory::with_capacity(1000);
+        cargo.credits = 500;
         cargo.add(ItemKind::Scrap, 3);
         cargo.add(ItemKind::RepairKit, 1);
         cargo.add_hidden(ItemKind::Spices, 2);
@@ -742,7 +747,7 @@ mod tests {
         assert!(world
             .query::<&Text>()
             .iter(world)
-            .any(|t| t.0 == "Storage Capacity: 20 / 1000"));
+            .any(|t| t.0 == "☼500   Storage Capacity: 20 / 1000"));
         assert_eq!(world.query::<&Position>().iter(world).count(), 2);
         assert_eq!(
             world

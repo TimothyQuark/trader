@@ -660,6 +660,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Terminal>()
             .init_resource::<GameLog>()
+            .init_resource::<RunProgress>()
             .insert_resource(GameTime { tick: 0 })
             .add_systems(Startup, init_player)
             .add_systems(Update, update_sidebars);
