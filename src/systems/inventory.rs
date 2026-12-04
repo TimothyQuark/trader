@@ -137,9 +137,9 @@ const CARGO_COLUMNS: &[CargoColumn] = &[
         value: ColumnValue::Stack(|stack| stack.quantity.to_string()),
     },
     CargoColumn {
-        heading: "Total Value",
+        heading: "Total ☼",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.total_value().to_string()),
+        value: ColumnValue::Stack(|stack| stack.total_credits().to_string()),
     },
     CargoColumn {
         heading: "Total Weight",
@@ -147,9 +147,9 @@ const CARGO_COLUMNS: &[CargoColumn] = &[
         value: ColumnValue::Stack(|stack| stack.total_weight().to_string()),
     },
     CargoColumn {
-        heading: "Value",
+        heading: "☼",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.kind.base_value().to_string()),
+        value: ColumnValue::Stack(|stack| stack.kind.base_credits().to_string()),
     },
     CargoColumn {
         heading: "Weight",
@@ -251,7 +251,8 @@ pub fn setup_inventory_menu(
                             } else {
                                 bar.spawn((
                                     Text::new(format!(
-                                        "Storage Capacity: {} / {}",
+                                        "☼{}   Storage Capacity: {} / {}",
+                                        cargo.credits,
                                         cargo.used_weight(),
                                         cargo.capacity
                                     )),
@@ -600,7 +601,7 @@ mod tests {
         cargo.add(ItemKind::Scrap, 2);
         world.entity_mut(player).insert(cargo);
 
-        let headings = "| Item | Qty. | Total Value | Total Weight | Value | Weight |";
+        let headings = "| Item | Qty. | Total Credits | Total Weight | Credits | Weight |";
         for (rows, capacity) in [
             (
                 "| Repair Kit | 3 | 300 | 75 | 100 | 25 | | Scrap | 2 | 20 | 20 | 10 | 10 |",

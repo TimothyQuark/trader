@@ -7,19 +7,22 @@ use super::{
     time::GameTime,
 };
 use crate::components::{
-    common::GameName,
-    inventory::Inventory,
-    rendering::{
-        BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable, RightSidebar,
-        RightSidebarLine, TerminalTile, TopSidebar,
-    },
-};
-use crate::components::{
     map::Position,
     ships::{Player, ShipStats},
 };
 use crate::text::char_to_cp437;
 use crate::text::default_textstyle;
+use crate::{
+    components::{
+        common::GameName,
+        inventory::Inventory,
+        rendering::{
+            BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable,
+            RightSidebar, RightSidebarLine, TerminalTile, TopSidebar,
+        },
+    },
+    resources::RunProgress,
+};
 
 // Layer order for different entities. Tiles at the back, text at the front
 
@@ -580,6 +583,7 @@ pub fn update_sidebars(
     mut terminal: ResMut<Terminal>,
     time: Res<GameTime>,
     mut log: ResMut<GameLog>,
+    progress: Res<RunProgress>,
     query: Query<(&ShipStats, &GameName, &Inventory), With<Player>>,
 ) {
     // Player info
@@ -588,7 +592,10 @@ pub fn update_sidebars(
     };
 
     // Update top sidebar
-    terminal.top_sidebar_text = String::from(format!("Turn: {}", time.tick));
+    terminal.top_sidebar_text = format!(
+        "Turn: {:<6} Depth: {:<4}      Credits: ☼{}",
+        time.tick, progress.depth, cargo.credits,
+    );
 
     // Update right sidebar
     for (idx, line) in &mut terminal.right_sidebar_text.iter_mut().enumerate() {

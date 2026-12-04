@@ -13,6 +13,7 @@ use crate::components::{
 pub fn init_player(mut commands: Commands) {
     warn!("----- Player initialized -----");
     let mut cargo = Inventory::with_capacity(1000);
+    cargo.credits = 100;
 
     // Player always spawns with a Repair Kit at the start
     cargo.add(ItemKind::RepairKit, 2);

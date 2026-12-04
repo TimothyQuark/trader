@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use crate::components::common::DeleteOnNewLevel;
 use crate::components::{map::Position, ships::Player};
+use crate::resources::RunProgress;
 use crate::systems::map::Map;
 use crate::AppState;
 
@@ -20,17 +21,22 @@ mod common;
 /// Since map building is complex and important, this System has its own folder
 pub fn build_new_map(
     mut commands: Commands,
+    state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut player_query: Query<&mut Position, With<Player>>,
     d_query: Query<Entity, With<DeleteOnNewLevel>>, // Entities to delete
+    mut progress: ResMut<RunProgress>,
 ) {
-    // First, delete all entities with the delete flag (one day might be its own system)
+    // First, delete all entities that do not carry over to new levels
     for entity in d_query.iter() {
         commands.entity(entity).despawn();
     }
 
-    // TODO: do new maps actually not consider depth?
-    let new_depth = 1;
+    let new_depth = match state.get() {
+        AppState::NewGame => 1,
+        AppState::NextLevel => progress.depth + 1,
+        _ => unreachable!("map generation requires NewGame or NextLevel"),
+    };
 
     info!("----- Building new map level at depth {} -----", new_depth);
 
@@ -63,6 +69,9 @@ pub fn build_new_map(
 
     // Spawn entities on the map
     result.spawn_entities(&mut commands);
+
+    // depth is incremented when the map has finished building
+    progress.depth += 1;
 
     // Change Game State to IncrementTime. Should be last thing to occur in system
     next_state.set(AppState::IncrementTime);

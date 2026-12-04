@@ -19,7 +19,15 @@ use bevy::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
+mod geometry;
 mod logging;
+mod spawner;
+mod text;
+mod utilities;
+
+mod resources;
+use resources::RunProgress;
+
 mod map_builders;
 use map_builders::build_new_map;
 
@@ -43,11 +51,6 @@ use systems::{
     terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
     time::{increment_time, GameTime},
 };
-
-mod geometry;
-mod spawner;
-mod text;
-mod utilities;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, States, Default)]
 // #[derive(Debug, Clone, Eq, PartialEq, Hash, Reflect, Resource, Default, InspectorOptions)]
@@ -92,6 +95,7 @@ fn main() {
         .insert_resource(terminal)
         .insert_resource(GameTime { tick: 0 })
         .insert_resource(GameLog::default())
+        .init_resource::<RunProgress>()
         .init_state::<AppState>()
         // .register_type::<AppState>() // use for ResourceInspectorPlugin
         // Startup systems

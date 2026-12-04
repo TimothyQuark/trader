@@ -39,11 +39,11 @@ impl MapBuilder for EmptySpaceBuilder {
 }
 
 impl EmptySpaceBuilder {
-    pub fn new(_: i32) -> Self {
+    pub fn new(new_depth: i32) -> Self {
         EmptySpaceBuilder {
             map: Map::new(40, 24),
             starting_position: Position { x: 0, y: 0 },
-            depth: 0,
+            depth: new_depth,
             room: Rect::new(0, 0, 1, 1),
         }
     }

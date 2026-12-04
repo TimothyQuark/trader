@@ -35,7 +35,7 @@ impl ItemKind {
     }
 
     // Credits per item unit
-    pub fn base_value(self) -> u32 {
+    pub fn base_credits(self) -> u32 {
         match self {
             Self::Scrap => 10,
             Self::Spices => 100,
@@ -60,8 +60,8 @@ impl ItemStack {
 
     // Modifiers may change this equation in future
     // e.g. bartering skill
-    pub fn total_value(&self) -> u64 {
-        u64::from(self.kind.base_value()) * u64::from(self.quantity)
+    pub fn total_credits(&self) -> u64 {
+        u64::from(self.kind.base_credits()) * u64::from(self.quantity)
     }
 }
 
@@ -71,6 +71,8 @@ pub struct Inventory {
     pub capacity: u32,
     stacks: Vec<ItemStack>,        // Real inventory that can be used
     hidden_stacks: Vec<ItemStack>, // Hidden inventory, used for guaranteed drops and other systems
+
+    pub credits: u32, // Game currency: credits are purely digital so do not drop as loot directly
 }
 
 impl Default for Inventory {
@@ -103,6 +105,7 @@ impl Inventory {
             capacity,
             stacks: Vec::new(),
             hidden_stacks: Vec::new(),
+            credits: 0, // Init with 0 credits
         }
     }
 

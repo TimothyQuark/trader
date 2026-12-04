@@ -38,7 +38,5 @@ pub struct ShipStats {
     /*
     speed_modifier
     shield_regen_rate
-
-
      */
 }

@@ -108,6 +108,8 @@ pub fn spawn_room(commands: &mut Commands, room: &Rect, map: &Map, map_depth: i3
 
 /// Spawn entities inside a region
 pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_depth: i32) {
+    info!(map_depth, "Spawning region");
+
     let spawn_table = room_table(map_depth);
     let mut spawn_points: HashMap<usize, String> = HashMap::new();
     let mut areas: Vec<usize> = Vec::from(area);
@@ -117,6 +119,7 @@ pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_dept
         areas.len() as i32,
         rng.random_range(1..MAX_SPAWN) + (map_depth - 1) - 3,
     );
+
     if num_spawns == 0 {
         return;
     }
