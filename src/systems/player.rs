@@ -12,7 +12,7 @@ use crate::components::{
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands) {
     println!("Player initialized");
-    let mut cargo = Inventory::default();
+    let mut cargo = Inventory::with_capacity(1000);
 
     // Player always spawns with a Repair Kit at the start
     cargo.add(ItemKind::RepairKit, 2);
@@ -38,7 +38,6 @@ pub fn init_player(mut commands: Commands) {
         .insert(ShipStats {
             fuel: 100,
             speed: 2,
-            storage: 1000,
             max_health: 10,
             curr_health: 10,
             health_regen: 10,
@@ -67,14 +66,14 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let (cargo, stats) = world
-            .query_filtered::<(&Inventory, &ShipStats), With<Player>>()
+        let cargo = world
+            .query_filtered::<&Inventory, With<Player>>()
             .single(world)
             .unwrap();
         let [kit] = cargo.stacks() else {
             panic!("expected one starting stack")
         };
         assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 2));
-        assert_eq!((cargo.used_weight(), stats.storage), (50, 1000));
+        assert_eq!((cargo.used_weight(), cargo.capacity), (50, 1000));
     }
 }

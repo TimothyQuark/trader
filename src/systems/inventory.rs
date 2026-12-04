@@ -4,7 +4,7 @@ use crate::{
     components::{
         inventory::{Inventory, ItemStack},
         rendering::MouseTooltip,
-        ships::{Player, ShipStats},
+        ships::Player,
     },
     text::default_textstyle,
     AppState,
@@ -57,11 +57,10 @@ const CARGO_COLUMNS: &[CargoColumn] = &[
 pub fn setup_inventory_menu(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    player: Single<(&Inventory, &ShipStats), With<Player>>,
+    cargo: Single<&Inventory, With<Player>>,
 ) {
     // Hover updates pause in this state, so clear the tooltip from the last map frame.
     commands.despawn_all::<With<MouseTooltip>>();
-    let (cargo, stats) = *player;
     let font = default_textstyle(assets)
         .with_font_size(TABLE_FONT_SIZE)
         .with_font_smoothing(FontSmoothing::None);
@@ -107,12 +106,12 @@ pub fn setup_inventory_menu(
                                 Text::new(format!(
                                     "Storage Capacity: {} / {}",
                                     cargo.used_weight(),
-                                    stats.storage
+                                    cargo.capacity
                                 )),
                                 font.clone(),
                             ));
                         });
-                    spawn_cargo_table(panel, &font, cargo);
+                    spawn_cargo_table(panel, &font, &cargo);
                     panel.spawn((
                         Node {
                             margin: UiRect::top(Val::Auto),
@@ -266,7 +265,7 @@ mod tests {
             .query_filtered::<Entity, With<Player>>()
             .single(world)
             .unwrap();
-        let mut cargo = Inventory::default();
+        let mut cargo = Inventory::with_capacity(1000);
         cargo.add(ItemKind::RepairKit, 3);
         cargo.add(ItemKind::Scrap, 2);
         world.entity_mut(player).insert(cargo);
@@ -329,7 +328,7 @@ mod tests {
             assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 0);
 
             // Reopening must read the current real stacks, even in a hold with only hidden cargo.
-            let mut hidden_only = Inventory::default();
+            let mut hidden_only = Inventory::with_capacity(1000);
             hidden_only.add_hidden(ItemKind::Spices, 3);
             world.entity_mut(player).insert(hidden_only);
         }

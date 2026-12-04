@@ -8,6 +8,7 @@ use super::{
 };
 use crate::components::{
     common::GameName,
+    inventory::Inventory,
     rendering::{
         BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable, RightSidebar,
         RightSidebarLine, TerminalTile, TopSidebar,
@@ -580,10 +581,10 @@ pub fn update_sidebars(
     mut terminal: ResMut<Terminal>,
     time: Res<GameTime>,
     mut log: ResMut<GameLog>,
-    query: Query<(&ShipStats, &GameName), With<Player>>,
+    query: Query<(&ShipStats, &GameName, &Inventory), With<Player>>,
 ) {
     // Player info
-    let Ok((ship_stats, name)) = query.single() else {
+    let Ok((ship_stats, name, cargo)) = query.single() else {
         panic!("Found more than one player???");
     };
 
@@ -605,8 +606,9 @@ pub fn update_sidebars(
             4 => line.push_str(&format!("Flying Speed: {}\n", ship_stats.speed)),
             5 => line.push_str(&format!(
                 "Storage: {}/{}\n",
-                ship_stats.storage, ship_stats.storage
-            )), // TODO: Show this as a fraction (ex 45/245)
+                cargo.used_weight(),
+                cargo.capacity
+            )),
             6 => *line += "\n",
             7 => line.push_str(&format!("Armor: {}\n", ship_stats.armor)),
             8 => line.push_str(&format!(
@@ -639,5 +641,36 @@ pub fn update_sidebars(
             break 'outer;
         }
         terminal.bottom_sidebar_text[idx] = s.to_string();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{components::inventory::ItemKind, systems::player::init_player};
+
+    #[test]
+    fn sidebar_shows_current_real_cargo_and_hold_capacity() {
+        let mut app = App::new();
+        app.init_resource::<Terminal>()
+            .init_resource::<GameLog>()
+            .insert_resource(GameTime { tick: 0 })
+            .add_systems(Startup, init_player)
+            .add_systems(Update, update_sidebars);
+        app.update();
+
+        let world = app.world_mut();
+        let mut cargo = world
+            .query_filtered::<&mut Inventory, With<Player>>()
+            .single_mut(world)
+            .unwrap();
+        *cargo = Inventory::with_capacity(200);
+        cargo.add(ItemKind::Scrap, 3);
+        cargo.add_hidden(ItemKind::RepairKit, 1);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Terminal>().right_sidebar_text[5].trim(),
+            "Storage: 30/200"
+        );
     }
 }

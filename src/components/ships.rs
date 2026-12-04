@@ -21,7 +21,6 @@ pub struct ShipStats {
     // Misc Stats
     pub fuel: u32,
     pub speed: u64, // Movement speed, lower is better. Corresponds to turns in WaitingTime / GameTime ticks
-    pub storage: u32, // Total weight of items that can be stored in inventory
 
     // Combat Stats
     pub curr_health: i32, // Health can be negative, means entity is dead and should be removed

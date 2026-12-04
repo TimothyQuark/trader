@@ -52,7 +52,6 @@ pub struct ItemStack {
 }
 
 impl ItemStack {
-
     // This exists because in the future there
     // may be weight modifiers
     pub fn total_weight(&self) -> u64 {
@@ -66,10 +65,19 @@ impl ItemStack {
     }
 }
 
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug)]
 pub struct Inventory {
+    /// Maximum weight of real cargo that can be transferred into this inventory.
+    pub capacity: u32,
     stacks: Vec<ItemStack>,        // Real inventory that can be used
     hidden_stacks: Vec<ItemStack>, // Hidden inventory, used for guaranteed drops and other systems
+}
+
+impl Default for Inventory {
+    fn default() -> Self {
+        // Loose cargo (such as debris) has no ship hold limiting its capacity.
+        Self::with_capacity(u32::MAX)
+    }
 }
 
 #[derive(Component)]
@@ -89,6 +97,16 @@ pub enum TransferError {
 }
 
 impl Inventory {
+
+    // Returns a new inventory object
+    pub fn with_capacity(capacity: u32) -> Self {
+        Self {
+            capacity,
+            stacks: Vec::new(),
+            hidden_stacks: Vec::new(),
+        }
+    }
+
     /// Real cargo, excluding items reserved for guaranteed drops.
     pub fn stacks(&self) -> &[ItemStack] {
         &self.stacks
@@ -103,7 +121,6 @@ impl Inventory {
     pub fn transfer_to(
         &mut self,
         destination: &mut Self,
-        capacity: u32,
         selected: &HashMap<ItemKind, u32>,
     ) -> Result<u64, TransferError> {
         let mut units = 0;
@@ -128,10 +145,10 @@ impl Inventory {
         if units == 0 {
             return Ok(0);
         }
-        if projected_weight > u64::from(capacity) {
+        if projected_weight > u64::from(destination.capacity) {
             return Err(TransferError::CapacityExceeded {
                 projected_weight,
-                capacity,
+                capacity: destination.capacity,
             });
         }
 
@@ -222,12 +239,12 @@ mod tests {
         let mut source = Inventory::default();
         source.add(RepairKit, 1);
         source.add(Scrap, 3);
-        let mut ship = Inventory::default();
+        let mut ship = Inventory::with_capacity(70);
         ship.add(RepairKit, 1);
         ship.add_hidden(Scrap, 100);
 
         let selected = HashMap::from([(RepairKit, 1), (Scrap, 2)]);
-        assert_eq!(source.transfer_to(&mut ship, 70, &selected), Ok(3));
+        assert_eq!(source.transfer_to(&mut ship, &selected), Ok(3));
         assert_eq!(contents(&ship), [(RepairKit, 2), (Scrap, 2)]);
         assert_eq!(ship.used_weight(), 70);
         assert_eq!(contents(&source), [(Scrap, 1)]);
@@ -237,12 +254,12 @@ mod tests {
     fn over_capacity_rejects_all_then_exact_fit_succeeds() {
         let mut source = Inventory::default();
         source.add(Scrap, 5);
-        let mut ship = Inventory::default();
+        let mut ship = Inventory::with_capacity(1000);
         ship.add(Scrap, 97);
 
         let mut selected = HashMap::from([(Scrap, 4)]);
         assert_eq!(
-            source.transfer_to(&mut ship, 1000, &selected),
+            source.transfer_to(&mut ship, &selected),
             Err(TransferError::CapacityExceeded {
                 projected_weight: 1010,
                 capacity: 1000
@@ -252,7 +269,7 @@ mod tests {
         assert_eq!(contents(&source), [(Scrap, 5)]);
 
         selected.insert(Scrap, 3);
-        assert_eq!(source.transfer_to(&mut ship, 1000, &selected), Ok(3));
+        assert_eq!(source.transfer_to(&mut ship, &selected), Ok(3));
         assert_eq!(ship.used_weight(), 1000);
         assert_eq!(contents(&source), [(Scrap, 2)]);
     }
@@ -266,7 +283,7 @@ mod tests {
 
         let selected = HashMap::from([(RepairKit, 1), (Scrap, 2)]);
         assert_eq!(
-            source.transfer_to(&mut ship, 1000, &selected),
+            source.transfer_to(&mut ship, &selected),
             Err(TransferError::InsufficientStock {
                 kind: RepairKit,
                 requested: 1,
@@ -282,9 +299,9 @@ mod tests {
     fn zero_quantities_are_a_no_op() {
         let mut source = Inventory::default();
         source.add(Scrap, 1);
-        let mut ship = Inventory::default();
+        let mut ship = Inventory::with_capacity(0);
         for selected in [HashMap::new(), HashMap::from([(Scrap, 0), (Spices, 0)])] {
-            assert_eq!(source.transfer_to(&mut ship, 0, &selected), Ok(0));
+            assert_eq!(source.transfer_to(&mut ship, &selected), Ok(0));
         }
         assert_eq!(contents(&source), [(Scrap, 1)]);
         assert!(ship.stacks().is_empty());
@@ -301,7 +318,7 @@ mod tests {
         ship.add(Spices, 1);
         let selected = HashMap::from([(RepairKit, u32::MAX)]);
         assert_eq!(
-            source.transfer_to(&mut ship, u32::MAX, &selected),
+            source.transfer_to(&mut ship, &selected),
             Err(TransferError::CapacityExceeded {
                 projected_weight: weight + 1,
                 capacity: u32::MAX

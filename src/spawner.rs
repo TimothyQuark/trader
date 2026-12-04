@@ -197,7 +197,6 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, variant: Pirate) {
         .insert(ShipStats {
             fuel: 100,
             speed: 2,
-            storage: 50,
             max_health: 3,
             curr_health: 3,
             health_regen: 0,
@@ -224,7 +223,7 @@ fn spawn_big_pirate(commands: &mut Commands, x: i32, y: i32) {
 }
 
 fn roll_pirate_cargo(rng: &mut StdRng) -> Inventory {
-    let mut cargo = Inventory::default();
+    let mut cargo = Inventory::with_capacity(50);
 
     if rng.random_bool(0.40) {
         cargo.add(ItemKind::Spices, rng.random_range(1..=3));
