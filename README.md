@@ -14,10 +14,53 @@ To play the game, head to the [releases](https://github.com/TimothyQuark/trader/
 
 ## Controls
 
-* Use the `arrows keys` to move your spaceship. Use CMD and SHIFT with the arrow keys to move diagonally.
-* Use the `arrow keys` to attack enemies in close range.
-* Enter or examine a location under the Player using the `E` key.
-* Use the `.` key to wait for a turn.
+### Main Menu
+
+| Input | Action |
+| --- | --- |
+| Click or tap **New Game** | Start a new game. |
+| Click or tap **Quit** | Exit the game. |
+
+### Map
+
+Moving toward an adjacent ship attacks it instead of moving. This works in all eight directions.
+
+| Input | Action |
+| --- | --- |
+| `↑`, `↓`, `←`, `→` | Move one tile in given direction. |
+| Hold `Left Shift` and press `←` or `→` | Move diagonally up-left or up-right. |
+| Hold `Left Ctrl` and press `←` or `→` | Move diagonally down-left or down-right. |
+| `.` | Wait one turn without moving. |
+| `E` | Enter the wormhole on your tile to travel to the next map. |
+| `I` | Open **Ship Cargo**. |
+| `G` | Open **Debris Pickup** if there is debris on your tile. |
+| Hover over a tile | Highlight the tile and show information about its terrain or occupants when available. |
+| Left-click an occupied tile | Cycle the tooltip through its occupants and terrain. |
+
+### Ship Cargo
+
+| Input | Action |
+| --- | --- |
+| `D` | Open **Drop Cargo** to choose items to discard. |
+| `Esc` | Return to the map. |
+
+### Debris Pickup
+
+| Input | Action |
+| --- | --- |
+| `↑` / `↓` | Select the previous or next item. |
+| `<` / `>` | Decrease or increase the pickup quantity for the selected item by one. |
+| `Enter` | Pick up the selected cargo and return to the map if it fits. Each unit picked up costs one tick. |
+| `Esc` | Return to the map without picking anything up. |
+
+### Drop Cargo
+
+| Input | Action |
+| --- | --- |
+| `↑` / `↓` | Select the previous or next item. |
+| `<` / `>` | Decrease or increase the discard quantity for the selected item by one. |
+| `Enter` | Permanently discard the selected cargo and return to **Ship Cargo**. |
+| `Esc` | Return to **Ship Cargo** without discarding anything. |
 
 ## Logs
 
