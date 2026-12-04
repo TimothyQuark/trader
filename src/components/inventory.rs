@@ -122,14 +122,41 @@ impl Inventory {
         destination: &mut Self,
         selected: &HashMap<ItemKind, u32>,
     ) -> Result<u64, TransferError> {
+        let (units, weight) = self.selection_totals(selected)?;
+        if units == 0 {
+            return Ok(0);
+        }
+        let projected_weight = destination.used_weight() + weight;
+        if projected_weight > u64::from(destination.capacity) {
+            return Err(TransferError::CapacityExceeded {
+                projected_weight,
+                capacity: destination.capacity,
+            });
+        }
+
+        for stack in &self.stacks {
+            let quantity = selected.get(&stack.kind).copied().unwrap_or(0);
+            destination.add(stack.kind, quantity);
+        }
+        self.subtract_selection(selected);
+        Ok(units)
+    }
+
+    /// Discard the entire selection from real cargo, or leave it untouched if stock changed.
+    pub fn discard(&mut self, selected: &HashMap<ItemKind, u32>) -> Result<(), TransferError> {
+        self.selection_totals(selected)?;
+        self.subtract_selection(selected);
+        Ok(())
+    }
+
+    fn selection_totals(
+        &self,
+        selected: &HashMap<ItemKind, u32>,
+    ) -> Result<(u64, u64), TransferError> {
         let mut units = 0;
-        let mut projected_weight = destination.used_weight();
+        let mut weight = 0;
         for (&kind, &requested) in selected {
-            let available = self
-                .stacks()
-                .iter()
-                .find(|stack| stack.kind == kind)
-                .map_or(0, |stack| stack.quantity);
+            let available = self.quantity(kind);
             if requested > available {
                 return Err(TransferError::InsufficientStock {
                     kind,
@@ -138,26 +165,23 @@ impl Inventory {
                 });
             }
             units += u64::from(requested);
-            projected_weight += kind.weight_for(requested);
+            weight += kind.weight_for(requested);
         }
+        Ok((units, weight))
+    }
 
-        if units == 0 {
-            return Ok(0);
-        }
-        if projected_weight > u64::from(destination.capacity) {
-            return Err(TransferError::CapacityExceeded {
-                projected_weight,
-                capacity: destination.capacity,
-            });
-        }
+    pub fn quantity(&self, kind: ItemKind) -> u32 {
+        self.stacks
+            .iter()
+            .find(|stack| stack.kind == kind)
+            .map_or(0, |stack| stack.quantity)
+    }
 
+    fn subtract_selection(&mut self, selected: &HashMap<ItemKind, u32>) {
         self.stacks.retain_mut(|stack| {
-            let quantity = selected.get(&stack.kind).copied().unwrap_or(0);
-            destination.add(stack.kind, quantity);
-            stack.quantity -= quantity;
+            stack.quantity -= selected.get(&stack.kind).copied().unwrap_or(0);
             stack.quantity > 0
         });
-        Ok(units)
     }
 
     /// Add item to real inventory
@@ -304,6 +328,29 @@ mod tests {
         }
         assert_eq!(contents(&source), [(Scrap, 1)]);
         assert!(ship.stacks().is_empty());
+    }
+
+    #[test]
+    fn discard_is_atomic_and_uses_only_real_stock_even_when_over_capacity() {
+        let mut cargo = Inventory::with_capacity(10);
+        cargo.add(Scrap, 5);
+        cargo.add(RepairKit, 1);
+        cargo.add_hidden(RepairKit, 3);
+        let mut selected = HashMap::from([(Scrap, 2), (RepairKit, 2)]);
+        assert_eq!(
+            cargo.discard(&selected),
+            Err(TransferError::InsufficientStock {
+                kind: RepairKit,
+                requested: 2,
+                available: 1,
+            })
+        );
+        assert_eq!(contents(&cargo), [(Scrap, 5), (RepairKit, 1)]);
+
+        selected.insert(RepairKit, 1);
+        assert_eq!(cargo.discard(&selected), Ok(()));
+        assert_eq!(contents(&cargo), [(Scrap, 3)]);
+        assert_eq!(cargo.hidden_stacks[0].quantity, 3);
     }
 
     #[test]

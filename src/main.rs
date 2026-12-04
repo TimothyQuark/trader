@@ -32,7 +32,7 @@ use systems::{
     hover_tooltip::{map_tooltip, run_map_tooltip},
     // debugging::debug_states,
     input::player_input,
-    inventory::{inventory_menu_input, refresh_pickup_labels, setup_inventory_menu},
+    inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
     main_menu::{button_system, cleanup_menu, setup_main_menu},
     map::init_map,
     map_indexing::map_indexing,
@@ -67,6 +67,7 @@ pub enum AppState {
     RunTimers,
     GameOver,
     InventoryMenu,
+    DropCargo,
 }
 
 fn main() {
@@ -106,11 +107,12 @@ fn main() {
         .add_systems(Update, map_tooltip.run_if(run_map_tooltip))
         // Inventory overlay
         .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
+        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
         .add_systems(
             Update,
-            (inventory_menu_input, refresh_pickup_labels)
+            (inventory_menu_input, refresh_cargo_labels)
                 .chain()
-                .run_if(in_state(AppState::InventoryMenu)),
+                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
         )
         // Game Systems
         // TODO: On new game, clear the World

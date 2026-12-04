@@ -8,7 +8,7 @@ use crate::components::{
     timers::WaitTimer,
 };
 use crate::systems::{
-    inventory::PickupDraft,
+    inventory::CargoDraft,
     map::{Map, MapTileType},
     terminal::GameLog,
 };
@@ -142,7 +142,7 @@ pub fn player_input(
                     .insert(crate::spawner::debris_appearance(true));
             }
             commands.spawn((
-                PickupDraft::new(entity, stock),
+                CargoDraft::pickup(entity, stock),
                 DespawnOnExit(AppState::InventoryMenu),
             ));
             moved = PlayerAction::OpenInventoryMenu;

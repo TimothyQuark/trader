@@ -21,7 +21,9 @@ use super::{
 /// Map Tooltip should only run if AppState is not in another game menu
 pub fn run_map_tooltip(state: Res<State<AppState>>) -> bool {
     match state.get() {
-        AppState::MainMenu | AppState::InventoryMenu | AppState::LoadGame => false,
+        AppState::MainMenu | AppState::InventoryMenu | AppState::DropCargo | AppState::LoadGame => {
+            false
+        }
         AppState::NewGame
         | AppState::NextLevel
         | AppState::AwaitingInput

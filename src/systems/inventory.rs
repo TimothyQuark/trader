@@ -20,23 +20,34 @@ const CHAR_WIDTH: f32 = TABLE_FONT_SIZE * 666.0 / 800.0;
 const ACCENT: Color = Color::srgb(0.68, 0.80, 0.90);
 const HIGHLIGHT: Color = Color::srgb(1.0, 0.82, 0.35);
 const PICKUP_TICKS_PER_UNIT: u64 = 1;
+const SELECTION_HINTS: &str = "Up/Down: Row   < >: Qty   Esc: Cancel   Enter: Confirm";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CargoAction {
+    Pickup(Entity),
+    Drop,
+}
 
 #[derive(Component)]
-pub struct PickupDraft {
-    target: Entity,
+pub struct CargoDraft {
+    action: CargoAction,
     rows: Vec<ItemStack>,
     highlighted: usize,
     selected: HashMap<ItemKind, u32>,
     feedback: String,
 }
 
-impl PickupDraft {
-    pub fn new(target: Entity, stock: &Inventory) -> Self {
+impl CargoDraft {
+    pub fn pickup(target: Entity, stock: &Inventory) -> Self {
+        Self::new(CargoAction::Pickup(target), stock)
+    }
+
+    fn new(action: CargoAction, stock: &Inventory) -> Self {
         let mut rows = stock.stacks().to_vec();
         rows.sort_by_key(|stack| stack.kind.name());
         let selected = rows.iter().map(|stack| (stack.kind, 0)).collect();
         Self {
-            target,
+            action,
             rows,
             highlighted: 0,
             selected,
@@ -45,23 +56,55 @@ impl PickupDraft {
     }
 
     fn summary(&self, cargo: &Inventory) -> String {
-        let units: u64 = self.selected.values().map(|&qty| u64::from(qty)).sum();
-        let extra_weight: u64 = self
+        let selected_weight: u64 = self
             .selected
             .iter()
             .map(|(kind, &qty)| u64::from(kind.unit_weight()) * u64::from(qty))
             .sum();
+        let (projected_weight, detail) = match self.action {
+            CargoAction::Pickup(_) => {
+                let units: u64 = self.selected.values().map(|&qty| u64::from(qty)).sum();
+                (
+                    cargo.used_weight() + selected_weight,
+                    format!("Pickup time: {} ticks", units * PICKUP_TICKS_PER_UNIT),
+                )
+            }
+            CargoAction::Drop => (
+                cargo.used_weight().saturating_sub(selected_weight),
+                "Dropped items are lost.".to_owned(),
+            ),
+        };
         format!(
-            "Projected Storage: {} / {}\nPickup time: {} ticks",
-            cargo.used_weight() + extra_weight,
-            cargo.capacity,
-            units * PICKUP_TICKS_PER_UNIT
+            "Projected Storage: {projected_weight} / {}\n{detail}",
+            cargo.capacity
         )
+    }
+
+    fn show_error(&mut self, error: TransferError, stock: &Inventory) {
+        self.feedback = match error {
+            TransferError::CapacityExceeded {
+                projected_weight,
+                capacity,
+            } => format!("Not enough storage: {projected_weight} / {capacity}."),
+            TransferError::InsufficientStock {
+                kind,
+                requested,
+                available,
+            } => {
+                for row in &mut self.rows {
+                    row.quantity = stock.quantity(row.kind);
+                }
+                format!(
+                    "{}: selected {requested}, only {available} available.",
+                    kind.name()
+                )
+            }
+        };
     }
 }
 
 #[derive(Component)]
-pub(crate) enum PickupLabel {
+pub(crate) enum CargoLabel {
     Summary,
     Feedback,
     Cell { row: usize, value: ColumnValue },
@@ -115,7 +158,7 @@ const CARGO_COLUMNS: &[CargoColumn] = &[
     },
 ];
 
-const PICKUP_COLUMNS: &[CargoColumn] = &[
+const SELECTION_COLUMNS: &[CargoColumn] = &[
     ITEM_COLUMN,
     CargoColumn {
         heading: "Available",
@@ -133,7 +176,8 @@ pub fn setup_inventory_menu(
     mut commands: Commands,
     assets: Res<AssetServer>,
     cargo: Single<&Inventory, With<Player>>,
-    drafts: Query<&PickupDraft>,
+    drafts: Query<&CargoDraft>,
+    state: Res<State<AppState>>,
 ) {
     // Hover updates pause in this state, so clear the tooltip from the last map frame.
     commands.despawn_all::<With<MouseTooltip>>();
@@ -143,24 +187,27 @@ pub fn setup_inventory_menu(
     let draft = drafts.single().ok();
     let (title, columns, rows, empty_message, hints) = match draft {
         Some(draft) => (
-            "Debris Pickup",
-            PICKUP_COLUMNS,
+            match draft.action {
+                CargoAction::Pickup(_) => "Debris Pickup",
+                CargoAction::Drop => "Drop Cargo",
+            },
+            SELECTION_COLUMNS,
             draft.rows.as_slice(),
             "No items",
-            "Up/Down: Row   < >: Qty   Esc: Cancel   Enter: Confirm",
+            SELECTION_HINTS,
         ),
         None => (
             "Ship Cargo",
             CARGO_COLUMNS,
             cargo.stacks(),
             "Your cargo hold is empty.",
-            "Esc: Close",
+            "D: Drop cargo   Esc: Close",
         ),
     };
 
     commands
         .spawn((
-            DespawnOnExit(AppState::InventoryMenu),
+            DespawnOnExit(*state.get()),
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
@@ -199,7 +246,7 @@ pub fn setup_inventory_menu(
                                 bar.spawn((
                                     Text::new(draft.summary(&cargo)),
                                     font.clone(),
-                                    PickupLabel::Summary,
+                                    CargoLabel::Summary,
                                 ));
                             } else {
                                 bar.spawn((
@@ -218,7 +265,7 @@ pub fn setup_inventory_menu(
                             Text::new(""),
                             font.clone(),
                             TextColor(HIGHLIGHT),
-                            PickupLabel::Feedback,
+                            CargoLabel::Feedback,
                         ));
                     }
                     panel.spawn((
@@ -299,7 +346,7 @@ fn spawn_cargo_row(
     font: &TextFont,
     columns: &[CargoColumn],
     stack: Option<&ItemStack>,
-    pickup_row: Option<usize>,
+    selection_row: Option<usize>,
 ) {
     let pipe = || (Text::new("|"), font.clone(), TextColor(ACCENT));
     table.spawn(pipe());
@@ -323,8 +370,8 @@ fn spawn_cargo_row(
             }
         }
         let mut cell = table.spawn((Text::new(text), layout, cell_font, TextColor(color)));
-        if let Some(index) = pickup_row {
-            cell.insert(PickupLabel::Cell {
+        if let Some(index) = selection_row {
+            cell.insert(CargoLabel::Cell {
                 row: index,
                 value: column.value,
             });
@@ -337,63 +384,68 @@ pub fn inventory_menu_input(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     characters: Res<ButtonInput<Key>>,
-    mut drafts: Query<&mut PickupDraft>,
+    mut drafts: Query<&mut CargoDraft>,
     mut wrecks: Query<(&Position, &mut Inventory), (With<Debris>, Without<Player>)>,
     mut player: Single<(&Position, &mut Inventory, &mut WaitTimer), With<Player>>,
+    state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
-        next_state.set(AppState::AwaitingInput);
+        next_state.set(if *state.get() == AppState::DropCargo {
+            AppState::InventoryMenu
+        } else {
+            AppState::AwaitingInput
+        });
         return;
     }
-    let Ok(mut draft) = drafts.single_mut() else {
-        return;
-    };
-    let Ok((wreck_position, mut stock)) = wrecks.get_mut(draft.target) else {
-        next_state.set(AppState::AwaitingInput);
-        return;
-    };
     let (player_position, cargo, wait) = &mut *player;
-    if wreck_position != *player_position {
-        next_state.set(AppState::AwaitingInput);
+    let Ok(mut draft) = drafts.single_mut() else {
+        if keys.just_pressed(KeyCode::KeyD) && *state.get() == AppState::InventoryMenu {
+            commands.spawn((
+                CargoDraft::new(CargoAction::Drop, cargo),
+                DespawnOnExit(AppState::DropCargo),
+            ));
+            next_state.set(AppState::DropCargo);
+        }
         return;
-    }
-    if keys.just_pressed(KeyCode::Enter) {
-        match stock.transfer_to(cargo, &draft.selected) {
-            Ok(0) => next_state.set(AppState::AwaitingInput),
-            Ok(units) => {
-                if stock.stacks().is_empty() {
-                    commands
-                        .entity(draft.target)
-                        .insert(crate::spawner::debris_appearance(true));
-                }
-                wait.turns += units * PICKUP_TICKS_PER_UNIT;
-                next_state.set(AppState::RunAI);
+    };
+    let confirm = keys.just_pressed(KeyCode::Enter);
+    match draft.action {
+        CargoAction::Pickup(target) => {
+            let Ok((wreck_position, mut stock)) = wrecks.get_mut(target) else {
+                next_state.set(AppState::AwaitingInput);
+                return;
+            };
+            if wreck_position != *player_position {
+                next_state.set(AppState::AwaitingInput);
+                return;
             }
-            Err(TransferError::CapacityExceeded {
-                projected_weight,
-                capacity,
-            }) => {
-                draft.feedback = format!("Not enough storage: {projected_weight} / {capacity}.");
-            }
-            Err(TransferError::InsufficientStock {
-                kind,
-                requested,
-                available,
-            }) => {
-                for row in &mut draft.rows {
-                    row.quantity = stock
-                        .stacks()
-                        .iter()
-                        .find(|s| s.kind == row.kind)
-                        .map_or(0, |s| s.quantity);
+            if confirm {
+                match stock.transfer_to(cargo, &draft.selected) {
+                    Ok(0) => next_state.set(AppState::AwaitingInput),
+                    Ok(units) => {
+                        if stock.stacks().is_empty() {
+                            commands
+                                .entity(target)
+                                .insert(crate::spawner::debris_appearance(true));
+                        }
+                        wait.turns += units * PICKUP_TICKS_PER_UNIT;
+                        next_state.set(AppState::RunAI);
+                    }
+                    Err(error) => draft.show_error(error, &stock),
                 }
-                draft.feedback = format!(
-                    "{}: selected {requested}, only {available} available.",
-                    kind.name()
-                );
             }
         }
+        CargoAction::Drop => {
+            if confirm {
+                match cargo.discard(&draft.selected) {
+                    Ok(()) => next_state.set(AppState::InventoryMenu),
+                    Err(error) => draft.show_error(error, cargo),
+                }
+            }
+        }
+    }
+    if confirm {
         return;
     }
     let Some(stack) = draft.rows.get(draft.highlighted) else {
@@ -417,17 +469,17 @@ pub fn inventory_menu_input(
     }
 }
 
-pub fn refresh_pickup_labels(
-    drafts: Query<&PickupDraft, Changed<PickupDraft>>,
+pub fn refresh_cargo_labels(
+    drafts: Query<&CargoDraft, Changed<CargoDraft>>,
     cargo: Single<&Inventory, With<Player>>,
-    mut labels: Query<(&PickupLabel, &mut Text, &mut TextColor)>,
+    mut labels: Query<(&CargoLabel, &mut Text, &mut TextColor)>,
 ) {
     let Ok(draft) = drafts.single() else { return };
     for (label, mut text, mut color) in &mut labels {
         match *label {
-            PickupLabel::Summary => text.0 = draft.summary(&cargo),
-            PickupLabel::Feedback => text.0.clone_from(&draft.feedback),
-            PickupLabel::Cell { row, value } => {
+            CargoLabel::Summary => text.0 = draft.summary(&cargo),
+            CargoLabel::Feedback => text.0.clone_from(&draft.feedback),
+            CargoLabel::Cell { row, value } => {
                 color.set_if_neq(TextColor(if row == draft.highlighted {
                     HIGHLIGHT
                 } else {
@@ -524,11 +576,12 @@ mod tests {
                 increment_time.run_if(in_state(AppState::IncrementTime)),
             )
             .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
+            .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
             .add_systems(
                 Update,
-                (inventory_menu_input, refresh_pickup_labels)
-                    .chain()
-                    .run_if(in_state(AppState::InventoryMenu)),
+                (inventory_menu_input, refresh_cargo_labels).chain().run_if(
+                    in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo)),
+                ),
             );
         app.update();
         app
@@ -573,7 +626,7 @@ mod tests {
                     text.0.as_str()
                 })
                 .collect();
-            for label in ["Ship Cargo", capacity, "Esc: Close"] {
+            for label in ["Ship Cargo", capacity, "D: Drop cargo   Esc: Close"] {
                 assert!(labels.contains(&label), "missing {label}");
             }
             let (grid, children) = world
@@ -620,6 +673,138 @@ mod tests {
     }
 
     #[test]
+    fn drop_selection_discards_exact_quantities_without_placing_cargo_on_the_map() {
+        let mut app = menu_app();
+        let world = app.world_mut();
+        let player = world
+            .query_filtered::<Entity, With<Player>>()
+            .single(world)
+            .unwrap();
+        let mut cargo = Inventory::with_capacity(1000);
+        cargo.add(ItemKind::Scrap, 3);
+        cargo.add(ItemKind::RepairKit, 1);
+        cargo.add_hidden(ItemKind::Spices, 2);
+        world.entity_mut(player).insert(cargo);
+        let pile = drop_scrap(world, 4);
+
+        tap(&mut app, KeyCode::KeyI);
+        tap(&mut app, KeyCode::KeyD);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::DropCargo
+        );
+        tap_character(&mut app, "<"); // Already at zero.
+        tap_character(&mut app, ">");
+        tap_character(&mut app, ">"); // Only one kit is available.
+        tap(&mut app, KeyCode::ArrowDown);
+        tap_character(&mut app, ">");
+        tap_character(&mut app, ">");
+        tap_character(&mut app, "<");
+
+        let world = app.world_mut();
+        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 55);
+        let labels: Vec<_> = world
+            .query::<&Text>()
+            .iter(world)
+            .map(|t| t.0.as_str())
+            .collect();
+        assert!(labels.contains(&"Drop Cargo"));
+        assert!(labels.contains(&"Projected Storage: 20 / 1000\nDropped items are lost."));
+        assert!(labels.contains(&SELECTION_HINTS));
+        assert!(!labels.contains(&"Spices"));
+        assert!(!labels.contains(&"Ship Cargo"));
+        let selected: Vec<_> = world
+            .query::<(&CargoLabel, &Text, &TextColor)>()
+            .iter(world)
+            .filter_map(|(label, text, color)| match label {
+                CargoLabel::Cell {
+                    row,
+                    value: ColumnValue::Selected,
+                } => Some((*row, text.0.as_str(), color.0)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selected.len(), 2);
+        assert!(selected.contains(&(0, "1", Color::WHITE)));
+        assert!(selected.contains(&(1, "1", HIGHLIGHT)));
+
+        tap(&mut app, KeyCode::Enter);
+        let world = app.world_mut();
+        assert_eq!(
+            world.resource::<State<AppState>>().get(),
+            &AppState::InventoryMenu
+        );
+        assert_eq!(world.query::<&CargoDraft>().iter(world).count(), 0);
+        let cargo = world.get::<Inventory>(player).unwrap();
+        assert_eq!(cargo.stacks().len(), 1);
+        assert_eq!(cargo.quantity(ItemKind::Scrap), 2);
+        assert!(world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0 == "Storage Capacity: 20 / 1000"));
+        assert_eq!(world.query::<&Position>().iter(world).count(), 2);
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<Debris>>()
+                .single(world)
+                .unwrap(),
+            pile
+        );
+        let stock = world.get::<Inventory>(pile).unwrap();
+        assert_eq!(stock.quantity(ItemKind::Scrap), 4);
+        assert_eq!(world.resource::<GameTime>().tick, 7);
+        assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 0);
+    }
+
+    #[test]
+    fn cancel_and_empty_drop_selection_leave_player_cargo_unchanged() {
+        let mut app = menu_app();
+        tap(&mut app, KeyCode::KeyI);
+        tap(&mut app, KeyCode::KeyD);
+        tap_character(&mut app, ">");
+        tap(&mut app, KeyCode::Escape);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::InventoryMenu
+        );
+        tap(&mut app, KeyCode::KeyD);
+        tap(&mut app, KeyCode::Enter); // The cancelled quantity was cleared.
+        let world = app.world_mut();
+        let player = world
+            .query_filtered::<Entity, With<Player>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 50);
+        assert_eq!(
+            world.resource::<State<AppState>>().get(),
+            &AppState::InventoryMenu
+        );
+
+        world
+            .entity_mut(player)
+            .insert(Inventory::with_capacity(1000));
+        tap(&mut app, KeyCode::KeyD);
+        tap(&mut app, KeyCode::ArrowDown);
+        tap_character(&mut app, ">");
+        let world = app.world_mut();
+        assert!(world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0 == "No items"));
+        tap(&mut app, KeyCode::Enter);
+        tap(&mut app, KeyCode::Escape);
+        let world = app.world_mut();
+        assert_eq!(
+            world.resource::<State<AppState>>().get(),
+            &AppState::AwaitingInput
+        );
+        assert_eq!(world.query::<&Node>().iter(world).count(), 0);
+        assert!(world.get::<Inventory>(player).unwrap().stacks().is_empty());
+        assert_eq!(world.query::<&Position>().iter(world).count(), 1);
+        assert_eq!(world.resource::<GameTime>().tick, 7);
+    }
+
+    #[test]
     fn pickup_edits_only_the_same_tile_draft() {
         let mut app = menu_app();
         let mut stock = Inventory::default();
@@ -649,23 +834,23 @@ mod tests {
         tap(&mut app, KeyCode::ArrowUp);
 
         let world = app.world_mut();
-        let draft = world.query::<&PickupDraft>().single(world).unwrap();
-        assert_eq!(draft.target, wreck);
+        let draft = world.query::<&CargoDraft>().single(world).unwrap();
+        assert_eq!(draft.action, CargoAction::Pickup(wreck));
         assert_eq!(draft.rows.len(), 2);
         assert_eq!(draft.rows[draft.highlighted].kind, ItemKind::RepairKit);
         assert_eq!(draft.selected[&ItemKind::RepairKit], 2);
         assert_eq!(draft.selected[&ItemKind::Scrap], 1);
         for (label, text, color) in world
-            .query::<(&PickupLabel, &Text, &TextColor)>()
+            .query::<(&CargoLabel, &Text, &TextColor)>()
             .iter(world)
         {
             match *label {
-                PickupLabel::Summary => assert_eq!(
+                CargoLabel::Summary => assert_eq!(
                     text.0,
                     "Projected Storage: 110 / 1000\nPickup time: 3 ticks"
                 ),
-                PickupLabel::Feedback => assert!(text.0.is_empty()),
-                PickupLabel::Cell { row, value } => {
+                CargoLabel::Feedback => assert!(text.0.is_empty()),
+                CargoLabel::Cell { row, value } => {
                     assert_eq!(color.0, if row == 0 { HIGHLIGHT } else { Color::WHITE });
                     if matches!(value, ColumnValue::Selected) {
                         assert_eq!(text.0, if row == 0 { "2" } else { "1" });
@@ -676,7 +861,7 @@ mod tests {
         tap(&mut app, KeyCode::Escape);
         tap(&mut app, KeyCode::KeyG);
         let world = app.world_mut();
-        let draft = world.query::<&PickupDraft>().single(world).unwrap();
+        let draft = world.query::<&CargoDraft>().single(world).unwrap();
         assert!(draft.selected.values().all(|&qty| qty == 0));
         assert_eq!(draft.rows[0].quantity, 2);
         assert_eq!(draft.rows[1].quantity, 4);
@@ -686,7 +871,7 @@ mod tests {
             world.resource::<State<AppState>>().get(),
             &AppState::AwaitingInput
         );
-        assert_eq!(world.query::<&PickupDraft>().iter(world).count(), 0);
+        assert_eq!(world.query::<&CargoDraft>().iter(world).count(), 0);
         let (cargo, timer) = world
             .query_filtered::<(&Inventory, &WaitTimer), With<Player>>()
             .single(world)
@@ -786,7 +971,7 @@ mod tests {
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<State<AppState>>().get(), &AppState::RunAI);
-        assert_eq!(world.query::<&PickupDraft>().iter(world).count(), 0);
+        assert_eq!(world.query::<&CargoDraft>().iter(world).count(), 0);
         assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 1000);
         assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 3);
         assert_eq!(
