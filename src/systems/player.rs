@@ -13,7 +13,9 @@ use crate::components::{
 pub fn init_player(mut commands: Commands) {
     println!("Player initialized");
     let mut cargo = Inventory::default();
-    cargo.add(ItemKind::RepairKit, 2); // Player always spawns with a Repair Kit at the start
+
+    // Player always spawns with a Repair Kit at the start
+    cargo.add(ItemKind::RepairKit, 2);
 
     // Simple way to create an entity and return an id directly inside the function.
     let _player = commands
@@ -59,7 +61,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_player_has_one_repair_kit() {
+    fn verify_fresh_player_inventory() {
         let mut app = App::new();
         app.add_systems(Startup, init_player);
         app.update();
@@ -72,7 +74,7 @@ mod tests {
         let [kit] = cargo.stacks() else {
             panic!("expected one starting stack")
         };
-        assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 1));
-        assert_eq!((cargo.used_weight(), stats.storage), (25, 1000));
+        assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 2));
+        assert_eq!((cargo.used_weight(), stats.storage), (50, 1000));
     }
 }

@@ -51,6 +51,21 @@ pub struct ItemStack {
     pub quantity: u32,
 }
 
+impl ItemStack {
+
+    // This exists because in the future there
+    // may be weight modifiers
+    pub fn total_weight(&self) -> u64 {
+        self.kind.weight_for(self.quantity)
+    }
+
+    // Modifiers may change this equation in future
+    // e.g. bartering skill
+    pub fn total_value(&self) -> u64 {
+        u64::from(self.kind.base_value()) * u64::from(self.quantity)
+    }
+}
+
 #[derive(Component, Debug, Default)]
 pub struct Inventory {
     stacks: Vec<ItemStack>,        // Real inventory that can be used
@@ -80,10 +95,7 @@ impl Inventory {
     }
 
     pub fn used_weight(&self) -> u64 {
-        self.stacks()
-            .iter()
-            .map(|stack| stack.kind.weight_for(stack.quantity))
-            .sum()
+        self.stacks().iter().map(ItemStack::total_weight).sum()
     }
 
     /// Move the entire selection or leave both inventories untouched.

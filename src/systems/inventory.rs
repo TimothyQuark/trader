@@ -2,13 +2,57 @@ use bevy::prelude::*;
 
 use crate::{
     components::{
-        inventory::Inventory,
+        inventory::{Inventory, ItemStack},
         rendering::MouseTooltip,
         ships::{Player, ShipStats},
     },
     text::default_textstyle,
     AppState,
 };
+
+const TABLE_FONT_SIZE: f32 = 16.0;
+// Ac437 IBM BIOS advances each character by 666 of its 800 units per em.
+const CHAR_WIDTH: f32 = TABLE_FONT_SIZE * 666.0 / 800.0;
+const ACCENT: Color = Color::srgb(0.68, 0.80, 0.90);
+
+struct CargoColumn {
+    heading: &'static str,
+    fixed_chars: Option<u16>,
+    value: fn(&ItemStack) -> String,
+}
+
+const CARGO_COLUMNS: &[CargoColumn] = &[
+    CargoColumn {
+        heading: "Item",
+        fixed_chars: None,
+        value: |stack| stack.kind.name().to_owned(),
+    },
+    CargoColumn {
+        heading: "Qty.",
+        fixed_chars: Some(6),
+        value: |stack| stack.quantity.to_string(),
+    },
+    CargoColumn {
+        heading: "Total Value",
+        fixed_chars: None,
+        value: |stack| stack.total_value().to_string(),
+    },
+    CargoColumn {
+        heading: "Total Weight",
+        fixed_chars: None,
+        value: |stack| stack.total_weight().to_string(),
+    },
+    CargoColumn {
+        heading: "Value",
+        fixed_chars: None,
+        value: |stack| stack.kind.base_value().to_string(),
+    },
+    CargoColumn {
+        heading: "Weight",
+        fixed_chars: None,
+        value: |stack| stack.kind.unit_weight().to_string(),
+    },
+];
 
 pub fn setup_inventory_menu(
     mut commands: Commands,
@@ -19,7 +63,7 @@ pub fn setup_inventory_menu(
     commands.despawn_all::<With<MouseTooltip>>();
     let (cargo, stats) = *player;
     let font = default_textstyle(assets)
-        .with_font_size(16.0)
+        .with_font_size(TABLE_FONT_SIZE)
         .with_font_smoothing(FontSmoothing::None);
 
     commands
@@ -38,40 +82,116 @@ pub fn setup_inventory_menu(
             overlay
                 .spawn((
                     Node {
-                        min_width: Val::Px(320.0),
-                        padding: UiRect::all(Val::Px(24.0)),
+                        width: Val::Percent(80.0),
+                        height: Val::Percent(80.0),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
+                        row_gap: Val::Px(16.0),
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
                 ))
                 .with_children(|panel| {
-                    panel.spawn((Text::new("Ship Cargo"), font.clone().with_font_size(24.0)));
+                    panel
+                        .spawn((
+                            Node {
+                                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::SpaceBetween,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.18, 0.24, 0.32)),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((Text::new("Ship Cargo"), font.clone().with_font_size(24.0)));
+                            bar.spawn((
+                                Text::new(format!(
+                                    "Storage Capacity: {} / {}",
+                                    cargo.used_weight(),
+                                    stats.storage
+                                )),
+                                font.clone(),
+                            ));
+                        });
+                    spawn_cargo_table(panel, &font, cargo);
                     panel.spawn((
-                        Text::new(format!(
-                            "Weight: {} / {}",
-                            cargo.used_weight(),
-                            stats.storage
-                        )),
-                        font.clone(),
-                    ));
-                    if cargo.stacks().is_empty() {
-                        panel.spawn((Text::new("Your cargo hold is empty."), font.clone()));
-                    }
-                    for stack in cargo.stacks() {
-                        panel.spawn((
-                            Text::new(format!("{} x {}", stack.kind.name(), stack.quantity)),
-                            font.clone(),
-                        ));
-                    }
-                    panel.spawn((
+                        Node {
+                            margin: UiRect::top(Val::Auto),
+                            padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                            ..default()
+                        },
                         Text::new("Esc: Close"),
                         font,
-                        TextColor(Color::srgb(0.68, 0.80, 0.90)),
+                        TextColor(ACCENT),
                     ));
                 });
         });
+}
+
+fn spawn_cargo_table(panel: &mut ChildSpawnerCommands, font: &TextFont, cargo: &Inventory) {
+    let mut tracks = vec![GridTrack::max_content()]; // Leading pipe
+    for column in CARGO_COLUMNS {
+        tracks.push(match column.fixed_chars {
+            Some(chars) => GridTrack::px(f32::from(chars) * CHAR_WIDTH),
+            None => GridTrack::auto(),
+        });
+        tracks.push(GridTrack::max_content()); // Pipe after this column
+    }
+    panel
+        .spawn(Node {
+            display: Display::Grid,
+            grid_template_columns: tracks,
+            justify_content: JustifyContent::Stretch,
+            align_items: AlignItems::Center,
+            margin: UiRect::horizontal(Val::Px(12.0)),
+            column_gap: Val::Px(2.0),
+            row_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|table| {
+            spawn_cargo_row(table, font, None);
+            table.spawn((
+                Node {
+                    grid_column: GridPlacement::start_end(1, -1),
+                    height: Val::Px(1.0),
+                    ..default()
+                },
+                BackgroundColor(ACCENT),
+            ));
+            for stack in cargo.stacks() {
+                spawn_cargo_row(table, font, Some(stack));
+            }
+            if cargo.stacks().is_empty() {
+                table.spawn((
+                    Node {
+                        grid_column: GridPlacement::start_end(1, -1),
+                        ..default()
+                    },
+                    Text::new("Your cargo hold is empty."),
+                    font.clone(),
+                ));
+            }
+        });
+}
+
+fn spawn_cargo_row(table: &mut ChildSpawnerCommands, font: &TextFont, stack: Option<&ItemStack>) {
+    let pipe = || (Text::new("|"), font.clone(), TextColor(ACCENT));
+    table.spawn(pipe());
+    for column in CARGO_COLUMNS {
+        let (text, color, layout) = match stack {
+            Some(stack) => ((column.value)(stack), Color::WHITE, TextLayout::no_wrap()),
+            None => (column.heading.to_owned(), ACCENT, TextLayout::default()),
+        };
+        let mut cell_font = font.clone();
+        if let Some(width) = column.fixed_chars {
+            let chars = text.chars().count();
+            if chars > usize::from(width) {
+                cell_font =
+                    cell_font.with_font_size(TABLE_FONT_SIZE * f32::from(width) / chars as f32);
+            }
+        }
+        table.spawn((Text::new(text), layout, cell_font, TextColor(color)));
+        table.spawn(pipe());
+    }
 }
 
 pub fn inventory_menu_input(
@@ -146,10 +266,18 @@ mod tests {
             .query_filtered::<Entity, With<Player>>()
             .single(world)
             .unwrap();
+        let mut cargo = Inventory::default();
+        cargo.add(ItemKind::RepairKit, 3);
+        cargo.add(ItemKind::Scrap, 2);
+        world.entity_mut(player).insert(cargo);
 
-        for (row, weight) in [
-            ("Repair Kit x 1", "Weight: 25 / 1000"),
-            ("Your cargo hold is empty.", "Weight: 0 / 1000"),
+        let headings = "| Item | Qty. | Total Value | Total Weight | Value | Weight |";
+        for (rows, capacity) in [
+            (
+                "| Repair Kit | 3 | 300 | 75 | 100 | 25 | | Scrap | 2 | 20 | 20 | 10 | 10 |",
+                "Storage Capacity: 95 / 1000",
+            ),
+            ("Your cargo hold is empty.", "Storage Capacity: 0 / 1000"),
         ] {
             let tooltip = app.world_mut().spawn(MouseTooltip).id();
             tap(&mut app, KeyCode::KeyI);
@@ -169,10 +297,21 @@ mod tests {
                     text.0.as_str()
                 })
                 .collect();
-            assert_eq!(labels.len(), 4);
-            for label in ["Ship Cargo", row, weight, "Esc: Close"] {
+            for label in ["Ship Cargo", capacity, "Esc: Close"] {
                 assert!(labels.contains(&label), "missing {label}");
             }
+            let (grid, children) = world
+                .query::<(&Node, &Children)>()
+                .iter(world)
+                .find(|(node, _)| node.display == Display::Grid)
+                .unwrap();
+            assert_eq!(grid.grid_template_columns.len(), 13); // 6 cells and 7 pipes per row
+            let cells: Vec<_> = children
+                .iter()
+                .filter_map(|child| world.get::<Text>(child))
+                .map(|text| text.0.as_str())
+                .collect();
+            assert_eq!(cells.join(" "), format!("{headings} {rows}"));
 
             tap(&mut app, KeyCode::ArrowRight);
             tap(&mut app, KeyCode::Escape);
