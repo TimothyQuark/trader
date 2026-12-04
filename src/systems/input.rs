@@ -127,7 +127,6 @@ pub fn player_input(
         // println!("Trying to enter location!");
         moved = try_enter_location(&map, &mut log, &game_time, &mut set);
     } else if keys.just_pressed(KeyCode::KeyI) {
-        println!("Entering the Inventory Menu");
         moved = PlayerAction::OpenInventoryMenu;
     }
 

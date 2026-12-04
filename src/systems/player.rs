@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::components::{
     common::GameName,
-    inventory::Inventory,
+    inventory::{Inventory, ItemKind},
     map::Position,
     rendering::Renderable,
     ships::{Player, Ship, ShipStats},
@@ -12,6 +12,9 @@ use crate::components::{
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands) {
     println!("Player initialized");
+    let mut cargo = Inventory::default();
+    cargo.add(ItemKind::RepairKit, 2); // Player always spawns with a Repair Kit at the start
+
     // Simple way to create an entity and return an id directly inside the function.
     let _player = commands
         .spawn_empty()
@@ -47,6 +50,29 @@ pub fn init_player(mut commands: Commands) {
             ranged_dmg: 1,
         })
         .insert(HealthTimer { turns: 0 })
-        .insert(Inventory::default())
+        .insert(cargo)
         .id();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_player_has_one_repair_kit() {
+        let mut app = App::new();
+        app.add_systems(Startup, init_player);
+        app.update();
+
+        let world = app.world_mut();
+        let (cargo, stats) = world
+            .query_filtered::<(&Inventory, &ShipStats), With<Player>>()
+            .single(world)
+            .unwrap();
+        let [kit] = cargo.stacks() else {
+            panic!("expected one starting stack")
+        };
+        assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 1));
+        assert_eq!((cargo.used_weight(), stats.storage), (25, 1000));
+    }
 }
