@@ -298,7 +298,7 @@ fn try_enter_location(
         | MapTileType::Wall
         | MapTileType::Space
         | MapTileType::Planet
-        | MapTileType::Star
+        | MapTileType::Star(_)
         | MapTileType::Moon
         | MapTileType::Asteroid => {}
     }

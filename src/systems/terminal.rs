@@ -438,7 +438,7 @@ pub fn render_terminal(
 
     // Update the contents of the tile layers (foreground_tiles and background_tiles) stored in the Terminal
     // that are used to render the map. By default, the map renders background to black
-    for (map_idx, map_tile) in map.tiles.clone().into_iter().enumerate() {
+    for (map_idx, &map_tile) in map.tiles.iter().enumerate() {
         // let (map_x_idx, map_y_idx) = map.idx_xy(map_idx as u32);
 
         // Shift map_y_idx up so it is not covered by the game log. Nothing need to
@@ -463,7 +463,7 @@ pub fn render_terminal(
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(' ');
                     terminal.foreground_tiles[terminal_idx].1 = Some(Color::WHITE);
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Wall => {
                     terminal.foreground_tiles[terminal_idx].0 =
@@ -482,31 +482,31 @@ pub fn render_terminal(
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('O');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::SEA_GREEN.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Moon => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('o');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Wormhole => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('!');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::FUCHSIA.into());
+                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('Ω');
+                    terminal.foreground_tiles[terminal_idx].1 = Some(css::PURPLE.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
                     terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
                 }
-                MapTileType::Star => {
+                MapTileType::Star(_) => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('$');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::YELLOW.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Asteroid => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
             }
         }
@@ -529,14 +529,10 @@ pub fn render_terminal(
         // Update foreground tiles. Overwrites what the map rendered
         terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(renderable.glyph);
         terminal.foreground_tiles[terminal_idx].1 = Some(renderable.fg);
-        // If the Renderable has a background color, set bg color to it and glyph to 219 (full square)
-        // Otherwise make background transparent (set to empty space)
+        // A foreground-only glyph lets the tile background show through.
         if let Some(bg) = renderable.bg {
             terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
             terminal.background_tiles[terminal_idx].1 = Some(bg);
-        } else {
-            terminal.background_tiles[terminal_idx].0 = char_to_cp437(' ');
-            terminal.background_tiles[terminal_idx].1 = None;
         }
     }
 
@@ -654,6 +650,98 @@ pub fn update_sidebars(
 mod tests {
     use super::*;
     use crate::{components::inventory::ItemKind, systems::player::init_player};
+
+    #[test]
+    fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
+        let mut map = Map::new(4, 1);
+        map.tiles.copy_from_slice(&[
+            MapTileType::Star(5800),
+            MapTileType::Space,
+            MapTileType::Asteroid,
+            MapTileType::Planet,
+        ]);
+        map.bake_starlight();
+        let starlight = map.starlight_color(1);
+        assert_ne!(starlight, Color::BLACK);
+
+        let terminal = Terminal::default();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let lit_idx = terminal.xy_idx(x, y);
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(terminal)
+            .add_systems(Update, render_terminal);
+        let world = app.world_mut();
+        world.spawn((Text2d::default(), TopSidebar));
+        let lit_tile = world
+            .spawn((
+                Sprite::default(),
+                TerminalTile { idx: lit_idx },
+                BackgroundTile,
+            ))
+            .id();
+        let unlit_tile = world
+            .spawn((
+                Sprite::default(),
+                TerminalTile { idx: lit_idx + 1 },
+                BackgroundTile,
+            ))
+            .id();
+        let ship = world
+            .spawn((
+                Renderable {
+                    glyph: '@',
+                    fg: Color::WHITE,
+                    bg: None,
+                    render_order: 0,
+                },
+                Position { x: 1, y: 0 },
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            starlight
+        );
+        assert_eq!(
+            app.world().get::<Sprite>(unlit_tile).unwrap().color,
+            Color::BLACK
+        );
+        let terminal = app.world().resource::<Terminal>();
+        let map = app.world().resource::<Map>();
+        for (map_idx, terminal_idx, glyph, foreground) in [
+            (0, lit_idx - 1, '$', css::YELLOW),
+            (3, lit_idx + 2, 'O', css::SEA_GREEN),
+        ] {
+            let background = map.starlight_color(map_idx);
+            assert_ne!(background, Color::BLACK);
+            assert_eq!(
+                terminal.background_tiles[terminal_idx],
+                (char_to_cp437('█'), Some(background))
+            );
+            assert_eq!(
+                terminal.foreground_tiles[terminal_idx],
+                (char_to_cp437(glyph), Some(foreground.into()))
+            );
+        }
+
+        let world = app.world_mut();
+        world.get_mut::<Renderable>(ship).unwrap().bg = Some(css::BLUE.into());
+        world
+            .resource_mut::<Terminal>()
+            .highlight_tiles(&[(lit_idx, css::PINK.into())]);
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            css::PINK.into()
+        );
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            css::BLUE.into()
+        );
+    }
 
     #[test]
     fn sidebar_shows_current_real_cargo_and_hold_capacity() {

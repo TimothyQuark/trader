@@ -242,7 +242,7 @@ fn show_tiletype(
         MapTileType::Space => return,
         MapTileType::Wormhole => "Wormhole",
         MapTileType::Planet => "Planet",
-        MapTileType::Star => "Star",
+        MapTileType::Star(_) => "Star",
         MapTileType::Moon => "Moon",
         MapTileType::Asteroid => "Asteroid",
     };

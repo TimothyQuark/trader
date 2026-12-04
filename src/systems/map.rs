@@ -1,6 +1,11 @@
 use bevy::prelude::*;
 
-// use crate::text::char_to_cp437;
+use rand::{rngs::StdRng, RngExt, SeedableRng};
+
+// Starlight constants
+const STAR_LIGHT_RADIUS: f32 = 14.0; // In map tiles
+const STAR_LIGHT_FALLOFF: f32 = 5.0; // Higher values fade more quickly
+const STAR_LIGHT_INTENSITY: f32 = 0.12; // Peak contribution in linear RGB
 
 /// Component that describes the kind of tile on a Map
 #[derive(PartialEq, Copy, Clone, Debug)]
@@ -10,7 +15,7 @@ pub enum MapTileType {
     Space,       // Empty space. Non blocker
     Wormhole,    // Basically stairs, used to travel to new maps. Non blocker
     Planet,      // Planet entity. Non blocker
-    Star,        // Star in middle of map. Blocker
+    Star(u32),   // Star with a temperature in Kelvin. Blocker
     Moon,        // Moons orbit planets. Non blocker
     Asteroid,    // Space debris. Blocker
 }
@@ -23,6 +28,7 @@ pub struct Map {
     pub height: u32,
     pub revealed_tiles: Vec<bool>,
     pub blocked_tiles: Vec<bool>,
+    starlight: Vec<Vec3>, // Baked linear RGB indexed like tiles
 
     // Each tile has a vec of entities that are ontop of it (can stack non ship entities)
     pub tile_content: Vec<Vec<Entity>>,
@@ -42,6 +48,7 @@ impl Default for Map {
             height,
             revealed_tiles: vec![true; (width * height) as usize],
             blocked_tiles: vec![true; (width * height) as usize],
+            starlight: vec![Vec3::ZERO; (width * height) as usize],
             tile_content: vec![Vec::new(); (width * height) as usize],
         }
     }
@@ -56,6 +63,7 @@ impl Map {
             height,
             revealed_tiles: vec![true; (width * height) as usize],
             blocked_tiles: vec![true; (width * height) as usize],
+            starlight: vec![Vec3::ZERO; (width * height) as usize],
             tile_content: vec![Vec::new(); (width * height) as usize],
         };
         warn!("New Map created (still need to add as a resource)");
@@ -84,6 +92,52 @@ impl Map {
         (x, y)
     }
 
+    /// Bake the combined light from all stars after terrain placement is complete.
+    /// Note: the rendering of the tiles also needs to be updated in terminal.rs
+    pub fn bake_starlight(&mut self) {
+        let mut rng = StdRng::from_rng(&mut rand::rng());
+
+        self.starlight.fill(Vec3::ZERO);
+        for (star_idx, tile) in self.tiles.iter().enumerate() {
+            let MapTileType::Star(temperature) = *tile else {
+                continue;
+            };
+            let tint = star_light_tint(temperature);
+            let (star_x, star_y) = self.idx_xy(star_idx);
+
+            // Slight variation in radius is interesting
+            // Alternative: add some rng to calculation of remaining in below loop for 'jaggedness'
+            let radius = rng.random_range(STAR_LIGHT_RADIUS - 4.0..=STAR_LIGHT_RADIUS + 2.0);
+
+            for (idx, tile) in self.tiles.iter().enumerate() {
+                if !matches!(
+                    tile,
+                    MapTileType::Space
+                        | MapTileType::Planet
+                        | MapTileType::Star(_)
+                        | MapTileType::Moon
+                        | MapTileType::Asteroid
+                ) {
+                    continue;
+                }
+                let (x, y) = self.idx_xy(idx);
+                let distance = (x.abs_diff(star_x) as f32).hypot(y.abs_diff(star_y) as f32);
+                let remaining = (1.0 - distance / radius).max(0.0);
+                let strength = STAR_LIGHT_INTENSITY * remaining.powf(STAR_LIGHT_FALLOFF);
+                self.starlight[idx] += tint * strength;
+            }
+        }
+
+        for light in &mut self.starlight {
+            *light = light.min(Vec3::ONE);
+        }
+    }
+
+    pub fn starlight_color(&self, idx: usize) -> Color {
+        let light = self.starlight[idx];
+        Color::linear_rgb(light.x, light.y, light.z)
+    }
+
     /// Iterate through all map tiles, and determine if the terrain is blocking (blocks )
     /// (Ignores entities on top of the map tile)
     pub fn populate_blocked(&mut self) {
@@ -96,7 +150,7 @@ impl Map {
                 MapTileType::Space => {}
                 MapTileType::Wormhole => {}
                 MapTileType::Planet => {}
-                MapTileType::Star => blocked = true,
+                MapTileType::Star(_) => blocked = true,
                 MapTileType::Moon => {}
                 MapTileType::Asteroid => blocked = true,
             }
@@ -110,6 +164,26 @@ impl Map {
         for content in self.tile_content.iter_mut() {
             content.clear();
         }
+    }
+}
+
+/// Interpolate a stylized linear RGB palette from red through yellow to blue as temperature rises.
+fn star_light_tint(temperature: u32) -> Vec3 {
+    const RED_KELVIN: f32 = 3000.0;
+    const YELLOW_KELVIN: f32 = 5800.0;
+    const BLUE_KELVIN: f32 = 10_000.0;
+
+    let temperature = temperature as f32;
+    let red = Vec3::new(1.0, 0.23, 0.055);
+    let yellow = Vec3::new(1.0, 0.77, 0.32);
+    let blue = Vec3::new(0.36, 0.62, 1.0);
+
+    if temperature <= YELLOW_KELVIN {
+        let fraction = (temperature - RED_KELVIN) / (YELLOW_KELVIN - RED_KELVIN);
+        red.lerp(yellow, fraction.max(0.0))
+    } else {
+        let fraction = (temperature - YELLOW_KELVIN) / (BLUE_KELVIN - YELLOW_KELVIN);
+        yellow.lerp(blue, fraction.min(1.0))
     }
 }
 
@@ -169,5 +243,58 @@ pub fn wall_glyph(map: &Map, x: i32, y: i32) -> u8 {
         14 => 202, // Wall to the east, west, and north
         15 => 206, // ╬ Wall on all sides
         _ => 0,    // We missed one?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starlight_fades_to_black_and_lights_space_planets_and_stars() {
+        let radius = STAR_LIGHT_RADIUS.ceil() as usize;
+        let mut map = Map::new(radius as u32 + 2, 1);
+        map.tiles.fill(MapTileType::Space);
+        map.tiles[0] = MapTileType::Star(5800);
+        map.tiles[2] = MapTileType::Asteroid;
+        map.tiles[4] = MapTileType::Planet;
+        map.bake_starlight();
+
+        assert_eq!(
+            map.starlight[0],
+            star_light_tint(5800) * STAR_LIGHT_INTENSITY
+        );
+        assert!(map.starlight[0].x > map.starlight[1].x);
+        assert!(map.starlight[1].x > map.starlight[3].x);
+        assert!(map.starlight[3].x > map.starlight[4].x);
+        assert!(map.starlight[4].x > 0.0);
+        for idx in [2, radius, radius + 1] {
+            assert_eq!(map.starlight_color(idx), Color::BLACK);
+        }
+
+        map.tiles[0] = MapTileType::Space;
+        map.bake_starlight();
+        assert_eq!(map.starlight_color(1), Color::BLACK);
+        assert_eq!(map.starlight_color(4), Color::BLACK);
+    }
+
+    #[test]
+    fn overlapping_stars_add_their_temperature_tints_in_linear_rgb() {
+        let mut map = Map::new(3, 1);
+        map.tiles[1] = MapTileType::Space;
+        map.tiles[0] = MapTileType::Star(3000);
+        map.bake_starlight();
+        let warm = map.starlight[1];
+        assert!(warm.x > warm.z);
+
+        map.tiles[0] = MapTileType::Wall;
+        map.tiles[2] = MapTileType::Star(10_000);
+        map.bake_starlight();
+        let cool = map.starlight[1];
+        assert!(cool.z > cool.x);
+
+        map.tiles[0] = MapTileType::Star(3000);
+        map.bake_starlight();
+        assert_eq!(map.starlight[1], warm + cool);
     }
 }

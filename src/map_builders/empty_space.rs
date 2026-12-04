@@ -57,10 +57,12 @@ impl EmptySpaceBuilder {
         self.room = Rect::new(1, 1, self.map.width as i32 - 4, self.map.height as i32 - 4);
         apply_room_to_map(&mut self.map, &self.room);
 
-        // Spawn star in middle of map
+        // Spawn a star in the middle of the map with a temperature in Kelvin.
         let (center_x, center_y) = (self.map.width as i32 / 2, self.map.height as i32 / 2);
         let star_idx = self.map.xy_idx(center_x, center_y);
-        self.map.tiles[star_idx as usize] = MapTileType::Star;
+
+        // Set Star temperature between 3-10k Kelvin
+        self.map.tiles[star_idx] = MapTileType::Star(rng.random_range(3000..=10_000));
 
         // Spawn 1-5 planets with different (i.e. unique) radii around star.
         // Don't spawn planets within 2 units of star, looks cleaner

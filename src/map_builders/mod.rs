@@ -60,6 +60,7 @@ pub fn build_new_map(
     // This will rewrite the previous map resource
     let mut new_map = result.get_map();
     new_map.populate_blocked();
+    new_map.bake_starlight();
     commands.insert_resource(new_map);
 
     // Move the player to starting position
