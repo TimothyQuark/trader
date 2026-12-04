@@ -14,8 +14,6 @@ pub mod map_indexing;
 
 pub mod time;
 
-pub mod debugging;
-
 pub mod pirate_ai;
 
 pub mod melee;

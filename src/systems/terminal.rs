@@ -205,9 +205,8 @@ pub fn init_terminal(
     // Note that this system does not actually create the terminal resource,
     // that is done in the main app.
 
-    println!("Initializing the terminal");
-
-    // println!("{}", terminal.get_screen_dim().0);
+    warn!("----- Initializing the terminal -----");
+    info!("Terminal dimensions: {:?}", terminal.get_screen_dim());
 
     // Load the default tile sheet
     // Load sprite sheet into a texture atlas

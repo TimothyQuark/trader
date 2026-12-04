@@ -24,24 +24,29 @@ impl SufferDamage {
         victim: Entity,
         dmg: u32,
     ) {
-        // println!("Entity {} is taking damage!", victim.index());
+        // info!("Entity {} is taking damage!", victim.index());
 
         // Check for entity, panic if not found
         if let Ok((_, opt, _)) = query.get_mut(victim) {
             // Check if entity has SufferDamage component
             if let Some(mut suffering) = opt {
-                // println!("Entity {} is taking dmg again this turn!", victim.index());
+                debug!("Entity {} is taking dmg again this turn!", victim.index());
                 suffering.amount.push(dmg);
             } else {
-                // println!(
-                //     "Entity {} is taking dmg for first time this turn",
-                //     victim.index()
-                // );
+                debug!(
+                    "Entity {} is taking dmg for first time this turn",
+                    victim.index()
+                );
                 commands
                     .entity(victim)
                     .insert(SufferDamage { amount: vec![dmg] });
             }
         } else {
+            // TODO: should this really be a panic?
+            error!(
+                "Entity {} suffering damage, but does not exist!",
+                victim.index()
+            );
             panic!(
                 "Entity {} suffering damage, but does not exist!",
                 victim.index()

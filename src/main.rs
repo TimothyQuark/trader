@@ -3,8 +3,8 @@
 /*
 By default, Rust will spawn a console for Windows applications. This conditional config will check if
 the game was compiled in release mode, and if yes, will suppress the console. Otherwise,
-we can still use the console window for debugging in dev and test mode. In the future,
-a logger should be used to check errors users experience.
+we can still use the console window for debugging in dev and test mode. File logs are
+available in both builds.
 More info:
 https://doc.rust-lang.org/reference/conditional-compilation.html
 https://github.com/rust-lang/rust/issues/67159
@@ -14,12 +14,12 @@ https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-u
 
 // use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
-// use bevy::log::LogPlugin;
 use bevy::prelude::*;
 // use bevy_inspector_egui::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
+mod logging;
 mod map_builders;
 use map_builders::build_new_map;
 
@@ -78,7 +78,7 @@ fn main() {
     // App Builder.
     App::new()
         // Window example: https://github.com/bevyengine/bevy/blob/v0.17.2/examples/window/window_settings.rs
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .add_plugins(DefaultPlugins.set(logging::plugin()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Space Trader".to_string(),
                 resolution: (screen_width as u32, screen_height as u32).into(),
@@ -95,6 +95,7 @@ fn main() {
         .init_state::<AppState>()
         // .register_type::<AppState>() // use for ResourceInspectorPlugin
         // Startup systems
+        .add_systems(PreStartup, || info!("Space Trader started!"))
         .add_systems(Startup, (init_camera, init_terminal, init_map, init_player))
         // Main menu systems
         .add_systems(OnEnter(AppState::MainMenu), setup_main_menu)

@@ -152,8 +152,6 @@ fn spawn_random_entity(commands: &mut Commands, spawn: &(&usize, &String), map: 
             panic!("Attempting to spawn unknown entity: {}", spawn.1);
         }
     }
-
-    // println!("Spawned a {}", spawn.1);
 }
 
 fn pirate(commands: &mut Commands, x: i32, y: i32, variant: Pirate) {
@@ -237,7 +235,6 @@ fn roll_pirate_cargo(rng: &mut StdRng) -> Inventory {
 
 // Debris that has been searched and is empty is marked as such
 pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
-
     let (name, long_name, color) = if looted {
         ("Looted Debris", "Looted Space Debris", css::GRAY)
     } else {
@@ -267,11 +264,7 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
             if pos.x == x && pos.y == y {
                 existing_inventory.merge(inventory);
 
-                println!(
-                    "Merged debris together instead of new debris at {}, {}",
-                    x, y
-                );
-                println!("{:#?}", existing_inventory);
+                debug!(x, y, merged_inventory = ?*existing_inventory, "Merged debris");
                 if !existing_inventory.stacks().is_empty() {
                     world.entity_mut(entity).insert(debris_appearance(false));
                 }
@@ -279,8 +272,7 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
             }
         }
 
-        println!("Spawned new debris at {}, {}", x, y);
-        println!("{:#?}", inventory);
+        debug!(x, y, ?inventory, "Spawned new debris at");
 
         world.spawn((
             Debris,

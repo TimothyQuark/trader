@@ -11,7 +11,7 @@ use crate::components::{
 
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands) {
-    println!("Player initialized");
+    warn!("----- Player initialized -----");
     let mut cargo = Inventory::with_capacity(1000);
 
     // Player always spawns with a Repair Kit at the start

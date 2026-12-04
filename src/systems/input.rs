@@ -63,8 +63,6 @@ pub fn player_input(
     , but Bevy does not seem to like triggering a system on both a state change and fixed time interval.
     */
 
-    // println!("{:?}", state);
-
     // As state transitions are so fast, it can cause to sort of hang when in this system. Hence a small time delay is added
     // Delay only needs to be very small, 1ms.
     let delay: f64 = 0.001;
@@ -127,7 +125,7 @@ pub fn player_input(
         // println!("Pressed full stop");
         moved = PlayerAction::WaitTurn;
     } else if keys.just_pressed(KeyCode::KeyE) {
-        // println!("Trying to enter location!");
+        trace!("Trying to enter location!");
         moved = try_enter_location(&map, &mut log, &game_time, &mut set);
     } else if keys.just_pressed(KeyCode::KeyI) {
         moved = PlayerAction::OpenInventoryMenu;
@@ -205,13 +203,13 @@ fn try_move_player(
     delta_y: i32,
     map: &Map,
     mut commands: Commands,
-    _game_time: &Res<GameTime>, // Game time in turns
+    game_time: &Res<GameTime>, // Game time in turns
     p_set: &mut ParamSet<(
         Query<(Entity, &mut Position, &mut WaitTimer, &ShipStats), (With<Player>, With<Ship>)>,
         Query<&mut Position, (Without<Player>, With<Ship>)>,
     )>,
 ) -> PlayerAction {
-    // println!("Trying to move player");
+    trace!("Trying to move player");
 
     // Check if player tries to go out of bounds
     if p_set.p0().single().unwrap().1.x + delta_x < 0
@@ -229,21 +227,21 @@ fn try_move_player(
 
     // Check if player is trying to attack a neighboring tile
     for potential_target in map.tile_content[destination_idx].iter() {
-        if let Ok(_ship_stats) = p_set.p1().get_mut(*potential_target) {
-            // println!(
-            //     "Player attack has found a target. Entity {} has stats {:?}",
-            //     potential_target.index(),
-            //     ship_stats
-            // );
+        if let Ok(ship_stats) = p_set.p1().get_mut(*potential_target) {
+            info!(
+                "Player attack has found a target. Entity {} has stats {:?}",
+                potential_target.index(),
+                ship_stats
+            );
             if let Ok((player_entity, _, _, _)) = p_set.p0().single() {
                 commands.entity(player_entity).insert(WantsToMelee {
                     target: *potential_target,
                 });
-                // println!(
-                //     "Player wants to melee entity {} on turn {}",
-                //     potential_target.index(),
-                //     game_time.tick
-                // );
+                info!(
+                    "Player wants to melee entity {} on turn {}",
+                    potential_target.index(),
+                    game_time.tick
+                );
             } else {
                 panic!(
                     "Player tried to target entity {} but it failed!",
@@ -268,7 +266,7 @@ fn try_move_player(
 
         return PlayerAction::Moved;
     } else {
-        // println!("Player bumped into a blocked tile");
+        trace!("Player bumped into a blocked tile");
         return PlayerAction::NoAction;
     }
 }

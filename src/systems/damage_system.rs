@@ -26,25 +26,19 @@ pub fn damage_system(
     mut next_state: ResMut<NextState<AppState>>,
     mut query: Query<(Entity, &mut ShipStats, &SufferDamage)>,
 ) {
-    // println!("Damage System running!");
+    info!("----- Damage System running! -----");
 
     for (entity, mut ship_stats, suffer) in query.iter_mut() {
         ship_stats.curr_health -= suffer.sum_dmg() as i32;
 
-        // println!(
-        //     "Entity {} has taken {} damage",
-        //     entity.index(),
-        //     suffer.sum_dmg()
-        // );
+        info!(
+            "Entity {} has taken {} damage",
+            entity.index(),
+            suffer.sum_dmg()
+        );
 
-        // Entity has now taken damage, rmeove component
+        // Entity has now taken damage, remove component
         commands.entity(entity).remove::<SufferDamage>();
-
-        // Preemptively delete entity if it runs out of health
-        // if ship_stats.health < 1 {
-        //     println!("Preemptively deleting entity {} with subzero health", entity.index());
-        //     commands.entity(entity).despawn();
-        // }
     }
 
     // Transition to next state, DeleteDead
@@ -74,19 +68,19 @@ pub fn delete_the_dead(
     // Other systems will check if this Option exists, and if it does, then the system skips them.
     // When a turn is done, this system will then despawn all dead entities
 
-    // println!("Deleting the Dead!");
+    info!("----- Deleting the Dead! -----");
 
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
     for (entity, ship_stats, pos, player, name, inventory) in ship_query.iter() {
-        // Quick exit condition
+        // Early exit condition
         if ship_stats.curr_health > 0 {
             continue;
         }
 
         if player.is_some() {
             if ship_stats.curr_health < 1 {
-                println!("The player has died! Game over");
+                warn!("The player has died! Game over");
                 let s = format!("You have died! Game Over");
                 log.new_log(s, time.tick);
                 next_state.set(AppState::GameOver);
@@ -102,7 +96,9 @@ pub fn delete_the_dead(
         }
 
         log.new_log(format!("The {} has died", name.name), time.tick);
+
         commands.entity(entity).despawn();
+        info!("{} (entity {}) despawned", name.name, entity.index());
     }
 
     // Transition to next state, IncrementTime

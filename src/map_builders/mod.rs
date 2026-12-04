@@ -24,17 +24,16 @@ pub fn build_new_map(
     mut player_query: Query<&mut Position, With<Player>>,
     d_query: Query<Entity, With<DeleteOnNewLevel>>, // Entities to delete
 ) {
-    println!("Building new map!");
-
-    // First, delete all entities with the delete flag (might one day its own system)
+    // First, delete all entities with the delete flag (one day might be its own system)
     for entity in d_query.iter() {
         commands.entity(entity).despawn();
     }
 
+    // TODO: do new maps actually not consider depth?
     let new_depth = 1;
 
-    // let mut rng_gen = SmallRng::seed_from_u64(100);
-    // let mut rng_gen = SmallRng::from_entropy();
+    info!("----- Building new map level at depth {} -----", new_depth);
+
     // If 0 included, empty room can spawn
     // let rng = rng_gen.gen_range(0..=1);
     let rng = 0;

@@ -49,6 +49,8 @@ impl EmptySpaceBuilder {
     }
 
     fn build(&mut self) {
+        info!("----- Building new EmptySpaceBuilder map -----");
+
         let mut rng = StdRng::from_rng(&mut rand::rng());
 
         // Create edge of map (explicit so player knows)
@@ -63,16 +65,23 @@ impl EmptySpaceBuilder {
         // Spawn 1-5 planets with different (i.e. unique) radii around star.
         // Don't spawn planets within 2 units of star, looks cleaner
         let num_planets = rng.random_range(0..=10);
-        // println!("Number of planets generated: {}", num_planets);
+        debug!("Number of planets generated: {}", num_planets);
+
         // Planets must be inside of system wall (-2) and min 2 tiles away from star (3)
         let allowed_r = (3i32..i32::min(center_x - 2, center_y - 2)).collect::<Vec<_>>();
-        let radii = allowed_r.iter().sample(&mut rng, num_planets);
-        for &r in radii {
+        let p_radii = allowed_r.iter().sample(&mut rng, num_planets);
+
+        // Iterate through all planets, generating moons
+        for &r in p_radii {
             let angle: f64 = rng.random_range(0.0..360.0);
             let planet_x: i32 = center_x + angle.cos().round() as i32 * r;
             let planet_y = center_y + angle.sin().round() as i32 * r;
             let planet_idx = self.map.xy_idx(planet_x, planet_y);
             self.map.tiles[planet_idx as usize] = MapTileType::Planet;
+            debug!(
+                "Planet with radii {} generated at: {}, {}",
+                r, planet_x, planet_y
+            );
 
             // Spawn moons around planets. 50% of no moon, 40% 1 moon, 10% 2 moon
             let moon_choices = [0, 1, 2];
@@ -80,7 +89,7 @@ impl EmptySpaceBuilder {
             let moon_dist = WeightedIndex::new(&moon_weights).unwrap();
 
             let num_moons = moon_choices[moon_dist.sample(&mut rng)];
-            // println!("Number of moons generated: {}", num_moons);
+            debug!("Number of moons generated: {}", num_moons);
 
             for _ in 0..num_moons {
                 // Check random neighbors for empty spaces, place moons
@@ -103,6 +112,9 @@ impl EmptySpaceBuilder {
                 } else {
                     rng.random_range(20..=40) // Heavy asteroids
                 };
+
+                debug!("Number of asteroids spawned> {}", num_asteroids);
+
                 for _ in 0..num_asteroids {
                     let mut tries = 0; // Try to place asteroid through brute force
                     'outer: while tries < 500 {

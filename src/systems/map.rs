@@ -31,7 +31,7 @@ pub struct Map {
 impl Default for Map {
     /// Create a 40 by 24 tile map of walls
     fn default() -> Self {
-        // println!("Default map initialized (still need to add as a resource)");
+        warn!("Default map initialized (still need to add as a resource)");
         let width: u32 = 40;
         let height: u32 = 24;
 
@@ -58,7 +58,7 @@ impl Map {
             blocked_tiles: vec![true; (width * height) as usize],
             tile_content: vec![Vec::new(); (width * height) as usize],
         };
-        // println!("New Map created (still need to add as a resource)");
+        warn!("New Map created (still need to add as a resource)");
 
         map
     }
@@ -171,16 +171,3 @@ pub fn wall_glyph(map: &Map, x: i32, y: i32) -> u8 {
         _ => 0,    // We missed one?
     }
 }
-
-// /// Convert a map tile to cp437 code
-// #[allow(dead_code)]
-// pub fn maptile_to_cp437(tile: MapTileType) -> usize {
-//     match tile {
-//         MapTileType::Space => char_to_cp437('.'),
-//         MapTileType::Placeholder => char_to_cp437('↓'),
-//         MapTileType::Planet => char_to_cp437('O'),
-//         MapTileType::Wormhole => char_to_cp437('!'),
-//         MapTileType::Star => char_to_cp437('$'),
-//         MapTileType::Moon => char_to_cp437('o'),
-//     }
-// }
