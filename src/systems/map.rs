@@ -1,3 +1,5 @@
+//! Stores level terrain, visibility, entity occupancy, and baked starlight.
+
 use bevy::prelude::*;
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
@@ -7,7 +9,7 @@ const STAR_LIGHT_MAX_RADIUS: f32 = 16.0;
 const STAR_LIGHT_FALLOFF: f32 = 5.0; // Higher values fade more quickly
 const STAR_LIGHT_INTENSITY: f32 = 0.12; // Peak contribution in linear RGB
 
-/// Component that describes the kind of tile on a Map
+/// Terrain type stored at a map tile.
 #[derive(PartialEq, Copy, Clone, Debug)]
 pub enum MapTileType {
     Placeholder, // Should never be rendered unless there are problems
@@ -20,7 +22,7 @@ pub enum MapTileType {
     Asteroid,    // Space debris. Blocker
 }
 
-/// Resource that holds the game map
+/// The current level's terrain and per-tile data, stored in row-major order.
 #[derive(Clone, Resource)]
 pub struct Map {
     pub tiles: Vec<MapTileType>,
@@ -35,7 +37,7 @@ pub struct Map {
 }
 
 impl Default for Map {
-    /// Create a 40 by 24 tile map of walls
+    /// Creates a 40-by-24 placeholder map for startup.
     fn default() -> Self {
         warn!("Default map initialized (still need to add as a resource)");
         let width: u32 = 40;
@@ -77,7 +79,7 @@ impl Map {
         return self.width * self.height;
     }
 
-    /// Converts XY coordinate to index in tile vec
+    /// Converts in-bounds map coordinates to a tile index without checking bounds.
     pub fn xy_idx(&self, x: i32, y: i32) -> usize {
         ((y * self.width as i32) + x) as usize
     }
@@ -92,7 +94,7 @@ impl Map {
         (x, y)
     }
 
-    /// Bake the combined light from all stars after terrain placement is complete.
+    /// Bakes the combined light from all stars after terrain placement is complete.
     /// Note: the rendering of the tiles also needs to be updated in terminal.rs
     pub fn bake_starlight(&mut self) {
         let mut rng = StdRng::from_rng(&mut rand::rng());
@@ -133,13 +135,13 @@ impl Map {
         }
     }
 
+    /// Returns the baked light color at a tile index.
     pub fn starlight_color(&self, idx: usize) -> Color {
         let light = self.starlight[idx];
         Color::linear_rgb(light.x, light.y, light.z)
     }
 
-    /// Iterate through all map tiles, and determine if the terrain is blocking (blocks )
-    /// (Ignores entities on top of the map tile)
+    /// Resets the blocked-tile flags from terrain alone; map indexing adds entity blockers.
     pub fn populate_blocked(&mut self) {
         for (i, tile) in self.tiles.iter_mut().enumerate() {
             // Explicit match statement so I never accidentally forget to define a tile type. Wasteful, but safer

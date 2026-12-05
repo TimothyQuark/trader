@@ -1,3 +1,5 @@
+//! Loads and validates item definitions used by cargo, spawning, and the UI.
+
 use std::{
     borrow::Borrow,
     collections::{hash_map::Entry, HashMap},
@@ -15,6 +17,7 @@ pub const ITEMS_PATH: &str = "assets/data/items.ron";
 // Must exist because player starting item
 pub const REPAIR_KIT_ID: &str = "item_repair_kit";
 
+/// Stable item identifier serialized in RON as a plain string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ItemId(String);
@@ -43,6 +46,7 @@ struct ItemFile {
     items: Vec<ItemDefinition>,
 }
 
+/// Display properties, weight, and base value shared by all stacks of an item.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDefinition {
@@ -72,10 +76,12 @@ impl ItemDefinition {
     }
 }
 
+/// Lookup table of validated item definitions, keyed by item ID.
 #[derive(Debug, Resource)]
 pub struct ItemCatalog(HashMap<ItemId, ItemDefinition>);
 
 impl ItemCatalog {
+    /// Reads a RON item catalog and includes its path in any error.
     pub fn load(path: &Path) -> Result<Self, String> {
         let contents = fs::read_to_string(path)
             .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
@@ -86,12 +92,13 @@ impl ItemCatalog {
         self.0.get(id)
     }
 
-    /// Gameplay inventories contain item IDs validated at startup or added by game code.
+    /// Returns the definition for a known item ID. Panics if the ID is absent.
     pub fn definition(&self, id: &str) -> &ItemDefinition {
         self.get(id)
             .unwrap_or_else(|| panic!("missing catalog definition for item {id:?}"))
     }
 
+    /// Decodes the catalog and collects definition errors before rejecting it.
     pub(crate) fn parse(contents: &str) -> Result<Self, String> {
         let file: ItemFile =
             ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;

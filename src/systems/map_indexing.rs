@@ -1,3 +1,5 @@
+//! Rebuilds the tile-to-entity index and movement blockers from entity positions.
+
 use bevy::prelude::*;
 
 use super::map::Map;

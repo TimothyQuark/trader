@@ -1,9 +1,10 @@
+//! Startup system for the camera used by the terminal and map tooltips.
+
 use bevy::prelude::*;
 
 use crate::components::rendering::MainCamera;
 
-/// Inits camera used for 2D rendering. Mostly redundant because
-/// Bevy has greatly simplified the code needed.
+/// Spawns the main 2D camera and marks it for cursor projection.
 pub fn init_camera(mut commands: Commands) {
     debug!("Initialize camera bundles");
 

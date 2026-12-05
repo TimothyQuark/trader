@@ -1,3 +1,5 @@
+//! Loads ship chassis definitions and turns them into components for newly spawned ships.
+
 use std::{
     collections::{hash_map::Entry, HashMap},
     fs,
@@ -22,6 +24,7 @@ struct ChassisFile {
     chassis: Vec<ChassisDefinition>,
 }
 
+/// Base stats and cargo capacity for one named ship chassis.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChassisDefinition {
@@ -56,6 +59,7 @@ impl ChassisDefinition {
     }
 }
 
+/// Chassis stats read from RON, before any other modifiers applied
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChassisStats {
@@ -72,6 +76,7 @@ pub struct ChassisStats {
     pub ranged_dmg: u32,
 }
 
+/// Lookup table of validated chassis definitions, keyed by chassis ID.
 #[derive(Debug, Resource)]
 pub struct ShipChassisCatalog(HashMap<String, ChassisDefinition>);
 
@@ -87,6 +92,7 @@ impl ShipChassisCatalog {
         self.0.get(id)
     }
 
+    /// Decodes chassis data and checks IDs, stat ranges, and the required player chassis.
     fn parse(contents: &str) -> Result<Self, String> {
         let file: ChassisFile =
             ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;

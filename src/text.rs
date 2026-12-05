@@ -1,16 +1,15 @@
-use bevy::prelude::*;
+//! Loads the game's UI font and maps characters to indices in the CP437 sprite atlas.
 
-// This module contains useful boilerplate code and structs for the text in DWorld
+use bevy::prelude::*;
 
 /// Default font file path - change this to switch fonts
 /// Options: "square.ttf" or "Ac437_IBM_VGA_8x16.ttf"
 pub const FONT_PATH: &str = "Ac437_IBM_BIOS.ttf";
 pub const FONT_SIZE: f32 = 14.0;
 
-/// Default Font used by Dworld
 // pub struct DefaultFont(pub Handle<Font>);
 
-/// Loads the default font in DWorld, and returns the default text style
+/// Returns the default font and size for game text.
 pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
     let font = assets.load(FONT_PATH);
     TextFont {
@@ -21,10 +20,12 @@ pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
     }
 }
 
+/// Returns the atlas index for a glyph. Panics if the atlas has no matching glyph.
 pub fn char_to_cp437(glyph: char) -> usize {
     cp437_index(glyph).unwrap_or_else(|| panic!("Spriteindex not defined for this char: {glyph}"))
 }
 
+/// Looks up a glyph's atlas index, returning `None` for unsupported characters.
 pub fn cp437_index(glyph: char) -> Option<usize> {
     Some(match glyph {
         '☺' => 1,
@@ -301,6 +302,7 @@ pub fn cp437_index(glyph: char) -> Option<usize> {
     })
 }
 
+/// Converts an atlas index back to a character. Panics if the index has no mapping.
 #[allow(dead_code)]
 pub fn to_char(c: u8) -> char {
     match c {

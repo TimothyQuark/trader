@@ -1,3 +1,5 @@
+//! Generates star systems with orbiting bodies, a player start, and a wormhole exit.
+
 use std::f64::consts::TAU;
 
 use bevy::prelude::*;
@@ -19,8 +21,7 @@ use crate::{
 const STAR_ORBIT_RADIUS: i32 = 2; // Distance stars orbit from map center
 const INNER_PLANET_GAP: i32 = 3; // Min. Distance betwen star orbit and inner planets
 
-/// The most basic Map Builder\
-/// Creates an empty room, and populates it with points of interest
+/// Builds an open-space level and populates it from the spawn table for its depth.
 pub struct EmptySpaceBuilder {
     map: Map,
     starting_position: Position,
@@ -75,6 +76,7 @@ impl EmptySpaceBuilder {
         }
     }
 
+    /// Lays out the terrain for a given star count and chooses the start and exit tiles.
     fn build(&mut self, rng: &mut StdRng, star_count: usize) {
         info!("----- Building new EmptySpaceBuilder map -----");
 
@@ -150,6 +152,7 @@ impl EmptySpaceBuilder {
         self.map.tiles[exit] = MapTileType::Wormhole;
     }
 
+    /// Places planets around the system center and moons on neighboring free tiles.
     fn place_planets_and_moons(&mut self, rng: &mut StdRng, center: &Position, min_radius: i32) {
         let num_planets = rng.random_range(0..=10);
         let max_radius = center.x.min(center.y) - 2;

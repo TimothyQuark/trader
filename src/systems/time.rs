@@ -1,3 +1,5 @@
+//! Advances the simulation clock and decides who can act next.
+
 use bevy::prelude::*;
 
 use crate::{
@@ -5,14 +7,13 @@ use crate::{
     AppState,
 };
 
-/// Resource that holds the game time. Time resource is used by Bevy
+/// The current simulation tick, independent of elapsed real time.
 #[derive(Resource)]
 pub struct GameTime {
     pub tick: u64,
 }
 
-/// System that ticks down WaitingTime for all entities. If Player has WaitingTime = 0, then change
-/// game state to AwaitingInput
+/// Counts down action delays and returns control to the player when their ship is ready.
 pub fn increment_time(
     mut query: Query<(&mut WaitTimer, Option<&Player>)>,
     mut next_state: ResMut<NextState<AppState>>,

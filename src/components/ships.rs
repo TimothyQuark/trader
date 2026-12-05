@@ -1,3 +1,5 @@
+//! Ship identity, allegiance, and runtime stats for movement and combat.
+
 use bevy::prelude::*;
 
 /// Component that identifies the Player ship

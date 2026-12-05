@@ -1,3 +1,5 @@
+//! Builds the startup menu, handles its buttons, and removes it when leaving the screen.
+
 use bevy::{picking::hover::Hovered, prelude::*, ui::Pressed, ui_widgets::Button};
 
 use crate::AppState;
@@ -14,6 +16,7 @@ pub struct NewGameButton;
 #[derive(Component)]
 pub struct QuitButton;
 
+/// Creates the title screen and buttons
 pub fn setup_main_menu(mut commands: Commands) {
     // Root node for the menu
     commands
@@ -99,6 +102,7 @@ pub fn setup_main_menu(mut commands: Commands) {
         });
 }
 
+/// Updates button colors and responds to new presses by starting a game or exiting.
 pub fn button_system(
     mut new_game_query: Query<
         (&Hovered, Has<Pressed>, &mut BackgroundColor),
@@ -150,6 +154,7 @@ pub fn button_system(
     }
 }
 
+/// Despawns the menu roots and their children when leaving the main menu.
 pub fn cleanup_menu(mut commands: Commands, menu_query: Query<Entity, With<MainMenuUI>>) {
     for entity in menu_query.iter() {
         commands.entity(entity).despawn_children();

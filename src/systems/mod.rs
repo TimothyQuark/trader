@@ -1,3 +1,5 @@
+//! Bevy systems for gameplay turns, input, menus, and rendering.
+
 pub mod terminal;
 
 pub mod map;

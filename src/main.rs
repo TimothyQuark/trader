@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+//! Game entry point: loads startup data and registers the Bevy systems for menus and turns.
+
 /*
 By default, Rust will spawn a console for Windows applications. This conditional config will check if
 the game was compiled in release mode, and if yes, will suppress the console. Otherwise,
@@ -61,6 +63,7 @@ pub mod components;
 
 mod systems;
 
+/// Selects the active screen or the current phase of a gameplay turn.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, States, Default)]
 // #[derive(Debug, Clone, Eq, PartialEq, Hash, Reflect, Resource, Default, InspectorOptions)]
 // #[reflect(Resource, InspectorOptions)]

@@ -1,3 +1,5 @@
+//! Shared terrain-carving helpers for map generation.
+
 use crate::{
     geometry::Rect,
     systems::map::{Map, MapTileType},
@@ -12,15 +14,6 @@ pub fn apply_room_to_map(map: &mut Map, room: &Rect) {
             if idx > 0 && idx < ((map.width * map.height) - 1) as usize {
                 map.tiles[idx as usize] = MapTileType::Space;
             }
-            // else {
-            //     panic!(
-            //         "Trying to apply room tile that is out of map range.x:{}, y:{}, idx:{}. max_idx: {}",
-            //         x,
-            //         y,
-            //         idx,
-            //         (map.width * map.height) - 1
-            //     );
-            // }
         }
     }
 }

@@ -1,3 +1,5 @@
+//! Resolves queued melee attacks and records damage for the next turn phase.
+
 use bevy::prelude::*;
 
 use super::{terminal::GameLog, time::GameTime};
@@ -10,9 +12,7 @@ use crate::{
     AppState,
 };
 
-// TODO: Add With statements to ensure safety of Queries
-/// System responsible for melee combat (i.e. gatling gun fire which only reaches 1 square)\
-/// Once finished, transitions to next AppState
+/// Applies armor to queued attacks, clears attack intents, and advances to damage processing.
 pub fn melee_combat_system(
     mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,

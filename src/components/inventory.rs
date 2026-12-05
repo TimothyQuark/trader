@@ -1,3 +1,5 @@
+//! Cargo storage and the rules for transferring, discarding, and salvaging items.
+
 use std::collections::HashMap;
 
 use bevy::prelude::Component;
@@ -5,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::item_catalog::{ItemCatalog, ItemId};
 
+/// A quantity of one catalog item, stored by its stable ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemStack {
@@ -20,6 +23,7 @@ impl ItemStack {
     }
 }
 
+/// Holds usable cargo, hidden salvage, and credits. Capacity applies only to usable cargo.
 #[derive(Component, Debug)]
 pub struct Inventory {
     pub capacity: u32,             // Max weight that fits in cargo
@@ -36,9 +40,11 @@ impl Default for Inventory {
     }
 }
 
+/// Marks an entity as a debris pile that the player can search.
 #[derive(Component)]
 pub struct Debris;
 
+/// Explains why a selection could not be transferred or discarded.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TransferError {
     InsufficientStock {
@@ -56,7 +62,7 @@ pub enum TransferError {
 }
 
 impl Inventory {
-    // Returns a new inventory object
+    /// Creates an empty inventory with the given weight limit.
     pub fn with_capacity(capacity: u32) -> Self {
         Self {
             capacity,
@@ -71,7 +77,7 @@ impl Inventory {
         &self.stacks
     }
 
-    /// Iterate through self, adding weight using the values found in ItemCatalog
+    /// Returns the total weight of usable cargo.
     pub fn used_weight(&self, items: &ItemCatalog) -> u64 {
         self.stacks()
             .iter()
@@ -79,7 +85,7 @@ impl Inventory {
             .fold(0, u64::saturating_add)
     }
 
-    /// Total weight of a selected item (e.g. in inventory) using values found in ItemCatalog
+    /// Returns the total catalog weight of the selected quantities.
     pub fn selection_weight(selected: &HashMap<ItemId, u32>, items: &ItemCatalog) -> u64 {
         selected
             .iter()
@@ -150,6 +156,7 @@ impl Inventory {
         Ok(units)
     }
 
+    /// Returns the usable quantity of an item, or zero if it is absent.
     pub fn quantity(&self, item: &str) -> u32 {
         self.stacks
             .iter()
@@ -164,17 +171,17 @@ impl Inventory {
         });
     }
 
-    /// Add item to real inventory
+    /// Adds usable cargo without checking the hold's weight limit.
     pub fn add(&mut self, item: &str, quantity: u32) {
         Self::add_to(&mut self.stacks, item, quantity);
     }
 
-    /// Add item to hidden inventory
+    /// Adds cargo reserved for salvage without counting it toward the hold's weight limit.
     pub fn add_hidden(&mut self, item: &str, quantity: u32) {
         Self::add_to(&mut self.hidden_stacks, item, quantity);
     }
 
-    /// Helper method
+    /// Adds a nonzero quantity, merging it into the existing stack for that item.
     fn add_to(stacks: &mut Vec<ItemStack>, item: &str, quantity: u32) {
         if quantity == 0 {
             return;
@@ -191,16 +198,14 @@ impl Inventory {
         }
     }
 
-    /// Merge inventories (e.g. multiple debris exist on same tile merge into one)
+    /// Adds another inventory's usable cargo, as when debris piles share a tile.
     pub fn merge(&mut self, incoming: Inventory) {
         for stack in incoming.stacks {
             self.add(stack.item.as_str(), stack.quantity);
         }
     }
 
-    /// When entity with inventory is destroyed (e.g. Pirate ship),
-    /// call this method for a list of lootable/items that survive destruction
-    /// Some ships always drop certain items
+    /// Builds a salvage inventory from guaranteed hidden cargo and a random share of usable cargo.
     pub fn surviving_cargo(&self, rng: &mut impl rand::RngExt) -> Option<Self> {
         // 50% chance to drop anything inside normal inventory
         let ordinary_drop = rng.random_bool(0.5);

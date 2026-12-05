@@ -1,3 +1,5 @@
+//! Applies pending damage, removes destroyed ships, and drops surviving cargo.
+
 use bevy::prelude::*;
 use rand::{rngs::StdRng, SeedableRng};
 
@@ -14,10 +16,7 @@ use crate::{
     AppState,
 };
 
-/// System for calculating damage. Checks if an entity has
-/// any of the damage components attached to it, and then processes
-/// and removes them\
-/// Once system is done, transitions to the next state
+/// Subtracts pending damage from health and advances to death processing.
 pub fn damage_system(
     mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,
@@ -42,8 +41,7 @@ pub fn damage_system(
     next_state.set(AppState::DeleteDead);
 }
 
-/// System that deletes entities if they have zero or subzero health.\
-/// Once completed, transitions to next state
+/// Despawns destroyed NPC ships and drops salvage, or enters game over if the player died.
 pub fn delete_the_dead(
     mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,

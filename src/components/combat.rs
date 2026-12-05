@@ -1,3 +1,5 @@
+//! Attack intents and pending damage passed between combat systems.
+
 use bevy::prelude::*;
 
 use super::{
@@ -11,13 +13,14 @@ pub struct WantsToMelee {
     pub target: Entity,
 }
 
-/// Component that records how much damage an entity takes. Healing should use HealDamage instead
+/// Damage recorded against a ship for the damage system to apply.
 #[derive(Component)]
 pub struct SufferDamage {
     amount: Vec<u32>, // Do not directly add to this vector, use new_damage instead
 }
 
 impl SufferDamage {
+    /// Appends a hit to the victim's pending damage or queues a new damage component.
     pub fn new_damage(
         commands: &mut Commands,
         query: &mut Query<(&ShipStats, Option<&mut SufferDamage>, &GameName), With<Ship>>,
@@ -54,12 +57,13 @@ impl SufferDamage {
         }
     }
 
-    // Get the sum of the damage done to the entity (or heal)
+    /// Returns the total damage recorded on this component.
     pub fn sum_dmg(&self) -> u32 {
         return self.amount.iter().sum::<u32>();
     }
 }
 
+/// Reserved component for recording pending healing amounts.
 #[allow(dead_code)]
 #[derive(Component)]
 pub struct HealDamage {

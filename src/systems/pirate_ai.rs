@@ -1,3 +1,5 @@
+//! Gives ready pirates a turn to pursue or attack the player.
+
 use bevy::prelude::*;
 use pathfinding::prelude::astar;
 
@@ -12,8 +14,7 @@ use crate::{
     AppState,
 };
 
-/// System responsible for pirate behaviour\
-/// Transitions to next AppState when finished
+/// Uses A* to approach the player, queues attacks from adjacent pirates, and advances to combat.
 pub fn pirate_ai(
     mut commands: Commands,
     mut map: ResMut<Map>,

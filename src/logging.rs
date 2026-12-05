@@ -1,3 +1,5 @@
+//! Routes diagnostics to stderr and separate per-run game and engine log files.
+
 use std::{
     backtrace::{Backtrace, BacktraceStatus},
     env,
@@ -29,6 +31,7 @@ const BEVY_VERSION: &str = "0.20.1";
 const DEFAULT_LEVEL: Level = Level::WARN;
 const DEFAULT_TARGET_FILTER: &str = "trader=info";
 
+/// Configures Bevy logging with Trader's default filters and file outputs.
 pub fn plugin() -> LogPlugin {
     LogPlugin {
         level: DEFAULT_LEVEL,
@@ -38,6 +41,7 @@ pub fn plugin() -> LogPlugin {
     }
 }
 
+/// Sets up output routing and records renderer and panic diagnostics in the engine log.
 fn configure_outputs(app: &mut App) -> Option<BoxedFmtLayer> {
     let logs = match open_logs() {
         Ok(logs) => logs,
@@ -87,6 +91,7 @@ fn open_logs() -> io::Result<LogFiles> {
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", directory.display())))
 }
 
+/// Creates a matched pair of files with a unique run ID and writes their startup headers.
 fn create_logs(directory: &Path, started: OffsetDateTime) -> io::Result<LogFiles> {
     let timestamp = started
         .format(format_description!(

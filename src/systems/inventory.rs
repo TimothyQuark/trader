@@ -1,3 +1,5 @@
+//! Cargo overlays for inspecting the hold, picking up debris, and discarding items.
+
 use std::collections::HashMap;
 
 use bevy::{input::keyboard::Key, prelude::*};
@@ -29,6 +31,7 @@ enum CargoAction {
     Drop,
 }
 
+/// Selection state for a pickup or discard, kept separate from live cargo until confirmation.
 #[derive(Component)]
 pub struct CargoDraft {
     action: CargoAction,
@@ -39,6 +42,7 @@ pub struct CargoDraft {
 }
 
 impl CargoDraft {
+    /// Starts an empty selection for the target debris pile's available cargo.
     pub fn pickup(target: Entity, stock: &Inventory, items: &ItemCatalog) -> Self {
         Self::new(CargoAction::Pickup(target), stock, items)
     }
@@ -56,6 +60,7 @@ impl CargoDraft {
         }
     }
 
+    /// Shows the projected hold weight and the consequence of confirming the selection.
     fn summary(&self, cargo: &Inventory, items: &ItemCatalog) -> String {
         let (projected_weight, detail) = match self.action {
             CargoAction::Pickup(_) => {
@@ -204,6 +209,7 @@ const SELECTION_COLUMNS: &[CargoColumn] = &[
     },
 ];
 
+/// Builds the shared overlay using either the player's hold or the active selection draft.
 pub fn setup_inventory_menu(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -324,6 +330,7 @@ pub fn setup_inventory_menu(
         });
 }
 
+/// Lays out the headings, item rows, and empty-state message on a shared grid.
 fn spawn_cargo_table(
     panel: &mut ChildSpawnerCommands,
     font: &TextFont,
@@ -425,6 +432,8 @@ fn spawn_cargo_row(
     }
 }
 
+/// Handles navigation, cancellation, and confirmation against live cargo.
+/// A successful nonempty pickup advances the turn; discarding returns to the cargo view.
 pub fn inventory_menu_input(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
@@ -537,6 +546,7 @@ pub fn inventory_menu_input(
     }
 }
 
+/// Refreshes the highlights, quantities, and feedback when a selection changes.
 pub fn refresh_cargo_labels(
     items: Res<ItemCatalog>,
     drafts: Query<&CargoDraft, Changed<CargoDraft>>,

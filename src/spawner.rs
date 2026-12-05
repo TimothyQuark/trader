@@ -1,3 +1,5 @@
+//! Places encounters from spawn tables and creates or merges debris piles.
+
 use std::collections::HashMap;
 
 use bevy::{color::palettes::css, prelude::*};
@@ -18,7 +20,7 @@ use crate::{
     systems::map::{Map, MapTileType},
 };
 
-/// Spawn a room, including attached entities
+/// Finds open tiles inside a room and applies the selected encounter table.
 pub fn spawn_room(
     commands: &mut Commands,
     room: &Rect,
@@ -51,7 +53,7 @@ pub fn spawn_room(
     );
 }
 
-/// Spawn entities inside a region
+/// Rolls encounter outcomes at distinct candidate tiles, up to the number available.
 fn spawn_region(
     commands: &mut Commands,
     mut areas: Vec<usize>,
@@ -112,6 +114,7 @@ fn spawn_random_entity(
     }
 }
 
+/// Spawns a pirate from a chassis and equips it with the template's fixed and rolled cargo.
 fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &ShipChassisCatalog) {
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
@@ -155,7 +158,7 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &S
         .insert((chassis, stats, cargo));
 }
 
-// Debris that has been searched and is empty is marked as such
+/// Returns the glyph, color, and names for ordinary or looted debris.
 pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
     let (name, long_name, color) = if looted {
         ("Looted Debris", "Looted Space Debris", css::GRAY)
@@ -177,7 +180,7 @@ pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
     )
 }
 
-// Spawn debris at given location. Public since other systems can spawn debris
+/// Spawn debris pile at given tile, merging the cargo if a pile is already there.
 pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventory) {
     commands.queue(move |world: &mut World| {
         let mut piles = world.query_filtered::<(Entity, &Position, &mut Inventory), With<Debris>>();

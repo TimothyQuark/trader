@@ -1,3 +1,5 @@
+//! Handles map controls and sends the player to the next turn phase, overlay, or level.
+
 use bevy::prelude::*;
 
 use super::{
@@ -18,6 +20,7 @@ use crate::{
     AppState,
 };
 
+/// Outcome used to decide whether an input costs time or changes the active screen.
 #[derive(Debug, PartialEq)]
 enum PlayerAction {
     NoAction, // ex: player bumps into wall
@@ -28,7 +31,7 @@ enum PlayerAction {
     EnterWormhole,     // Player tries to enter wormhole and go to next level
 }
 
-/// System which checks if there was any keyboard/mouse input
+/// Handles keyboard input while the player can act and charges time for in-world actions.
 pub fn player_input(
     mut last_time: Local<f64>, // Local variables are kept between System calls, Bevy is cool!
     mut commands: Commands,
@@ -199,8 +202,7 @@ pub fn player_input(
     // println!("No player input detected");
 }
 
-/// Function which tries to move the player, checks for collisions and out of bounds.
-/// Returns true if player was able to move
+/// Moves into an open tile, queues a melee attack against a ship, or rejects the move.
 fn try_move_player(
     delta_x: i32,
     delta_y: i32,

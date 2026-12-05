@@ -1,3 +1,5 @@
+//! Generates replacement maps and places the player and encounters on each new level.
+
 use bevy::prelude::*;
 
 // use rand::rngs::SmallRng;
@@ -22,8 +24,7 @@ mod empty_space;
 mod common;
 // use common::apply_room_to_map;
 
-/// System which generates the map using a MapBuilder, and then transitions to the next AppState\
-/// Since map building is complex and important, this System has its own folder
+/// Clears level-local entities, installs the generated map, and resumes the turn loop.
 pub fn build_new_map(
     mut commands: Commands,
     state: Res<State<AppState>>,
@@ -100,6 +101,7 @@ pub fn build_new_map(
     next_state.set(AppState::IncrementTime);
 }
 
+/// Generates terrain, provides a player start, and spawns encounters for a level.
 pub trait MapBuilder {
     fn build_map(&mut self);
     fn spawn_entities(

@@ -1,3 +1,5 @@
+//! Renders the map with a CP437 sprite grid and draws player stats and the game log.
+
 use bevy::{color::palettes::css, prelude::*, sprite::Anchor};
 
 use super::{
@@ -33,6 +35,7 @@ pub struct GameLog {
 }
 
 impl GameLog {
+    /// Appends a player-facing message tagged with the current game tick.
     pub fn new_log(&mut self, entry: String, time: u64) {
         // Format turn number with 5 digits, padding with spaces on the left
         // TODO: Pretty useless because square.ttf is not uniformly sized...
@@ -41,8 +44,7 @@ impl GameLog {
     }
 }
 
-/// Terminal resource, contains all important information about the
-/// Game Window, such as screen dimensions, screen tile dimensions etc.
+/// Holds the terminal layout, tile layers, queued highlights, and sidebar text.
 #[derive(Resource)]
 pub struct Terminal {
     // TODO: Tile is currently a square, change to be a rectangle
@@ -195,6 +197,7 @@ impl Terminal {
     }
 }
 
+/// Spawns the foreground and background sprite grids and the sidebar text entities.
 pub fn init_terminal(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -396,7 +399,7 @@ pub fn init_terminal(
     }
 }
 
-/// System that renders the terminal every frame.
+/// Composites terrain, entities, and highlights in that order, then updates sprites and text.
 pub fn render_terminal(
     // mut commands: Commands,
     map: Res<Map>,
@@ -569,8 +572,7 @@ pub fn render_terminal(
     }
 }
 
-/// System that updates contents of sidebars by updating text inside the Terminal resource
-/// using data from other game resources
+/// Formats run progress, ship stats, and recent log entries into sidebar text.
 pub fn update_sidebars(
     mut terminal: ResMut<Terminal>,
     time: Res<GameTime>,

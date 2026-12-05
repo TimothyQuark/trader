@@ -1,3 +1,5 @@
+//! Loads encounter tables and ship templates, then computes spawn odds by map depth.
+
 use std::{collections::HashMap, fs, path::Path};
 
 use bevy::{
@@ -24,6 +26,7 @@ struct SpawnFile {
     tables: Vec<SpawnTable>,
 }
 
+/// Template for a spawned ship, including its appearance, chassis, and starting cargo.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnShip {
@@ -55,6 +58,7 @@ fn deserialize_foreground<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
     })
 }
 
+/// An independent chance to add a random quantity of one item to a ship's cargo.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CargoRoll {
@@ -65,6 +69,7 @@ pub struct CargoRoll {
 }
 
 impl SpawnShip {
+    /// Checks item references, roll ranges, and whether a combined salvage stack could overflow.
     fn validate_cargo(&self, items: &ItemCatalog, problems: &mut Vec<String>) {
         let id = &self.id;
         for (index, roll) in self.cargo_rolls.iter().enumerate() {
@@ -119,6 +124,7 @@ impl SpawnShip {
     }
 }
 
+/// Result of a spawn roll: a named ship template, debris, or an empty tile.
 #[derive(Debug, Deserialize)]
 pub enum SpawnTarget {
     Ship(String),
@@ -126,6 +132,7 @@ pub enum SpawnTarget {
     Nothing,
 }
 
+/// One spawn result with a base weight and an optional increase per level.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnEntry {
@@ -152,6 +159,7 @@ fn uncapped_rolls() -> u64 {
     u64::MAX
 }
 
+/// Number of spawn attempts and the weighted outcomes available for each attempt.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnTable {
@@ -161,6 +169,7 @@ pub struct SpawnTable {
 }
 
 impl SpawnTable {
+    /// Rolls an attempt count, then applies the offset, depth bonus, and configured cap.
     pub fn attempt_count(&self, depth: i32, rng: &mut impl RngExt) -> u64 {
         let attempts = &self.attempts;
         let roll = i64::from(rng.random_range(attempts.min..=attempts.max));
@@ -169,6 +178,7 @@ impl SpawnTable {
         adjusted.min(attempts.max_rolls)
     }
 
+    /// Returns the depth-adjusted distribution over the table's entry indices.
     pub fn distribution(&self, depth: i32) -> WeightedIndex<u128> {
         let steps = u128::from(depth_steps(depth));
         WeightedIndex::new(
@@ -184,6 +194,7 @@ fn depth_steps(depth: i32) -> u32 {
     (depth.max(1) - 1) as u32
 }
 
+/// Validated ship templates and encounter tables used by map generation.
 #[derive(Debug, Resource)]
 pub struct SpawnTables {
     ships: HashMap<String, SpawnShip>,
@@ -191,6 +202,7 @@ pub struct SpawnTables {
 }
 
 impl SpawnTables {
+    /// Reads the RON definitions and checks references against the loaded catalogs.
     pub fn load(
         path: &Path,
         chassis: &ShipChassisCatalog,
@@ -202,6 +214,7 @@ impl SpawnTables {
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 
+    /// Decodes the file and collects validation errors across ships and tables.
     pub(crate) fn parse(
         contents: &str,
         chassis: &ShipChassisCatalog,

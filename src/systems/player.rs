@@ -1,3 +1,5 @@
+//! Spawns the player ship from its configured chassis and starting loadout.
+
 use bevy::prelude::*;
 
 use crate::{

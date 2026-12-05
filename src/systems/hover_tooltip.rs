@@ -1,3 +1,5 @@
+//! Highlights the map tile under the cursor and lets clicks cycle through its occupants and terrain.
+
 use bevy::{color::palettes::css, prelude::*};
 
 use super::{
@@ -158,6 +160,7 @@ pub fn map_tooltip(
     }
 }
 
+/// Displays an occupant's name and any available ship stats beside the cursor.
 fn show_entity_info(
     entity: Entity,
     commands: &mut Commands,
@@ -226,6 +229,7 @@ fn show_entity_info(
         .insert(Name::new("MouseTooltip"));
 }
 
+/// Labels terrain beside the cursor, omitting plain space and walls.
 fn show_tiletype(
     commands: &mut Commands,
     assets: &Res<AssetServer>,
