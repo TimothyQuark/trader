@@ -10,6 +10,8 @@ use rand::{
 use super::{common::apply_room_to_map, Map, MapBuilder};
 use crate::components::map::Position;
 use crate::geometry::Rect;
+use crate::ship_chassis::ShipChassisCatalog;
+use crate::spawn_tables::{SpawnTables, EMPTY_SPACE_TABLE};
 use crate::spawner::spawn_room;
 use crate::systems::map::MapTileType;
 
@@ -44,8 +46,21 @@ impl MapBuilder for EmptySpaceBuilder {
         self.build(&mut rng, star_count);
     }
 
-    fn spawn_entities(&mut self, commands: &mut Commands) {
-        spawn_room(commands, &self.room, &self.map, self.depth);
+    fn spawn_entities(
+        &mut self,
+        commands: &mut Commands,
+        chassis: &ShipChassisCatalog,
+        spawn_tables: &SpawnTables,
+    ) {
+        spawn_room(
+            commands,
+            &self.room,
+            &self.map,
+            self.depth,
+            EMPTY_SPACE_TABLE,
+            spawn_tables,
+            chassis,
+        );
     }
 }
 

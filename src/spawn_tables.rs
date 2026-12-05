@@ -1,0 +1,395 @@
+use std::{collections::HashMap, fs, path::Path};
+
+use bevy::prelude::Resource;
+use rand::{distr::weighted::WeightedIndex, RngExt};
+use serde::Deserialize;
+
+use crate::{
+    components::inventory::{ItemKind, ItemStack},
+    ship_chassis::ShipChassisCatalog,
+    text::cp437_index,
+};
+
+pub const SPAWN_TABLES_PATH: &str = "assets/data/spawn_tables.ron";
+pub const EMPTY_SPACE_TABLE: &str = "empty_space";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnFile {
+    ships: Vec<SpawnShip>,
+    tables: Vec<SpawnTable>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnShip {
+    id: String,
+    pub name: String,
+    pub glyph: char,
+    pub chassis: String,
+    #[serde(default)]
+    pub visible_stacks: Vec<ItemStack>,
+    #[serde(default)]
+    pub hidden_stacks: Vec<ItemStack>,
+    #[serde(default)]
+    pub cargo_rolls: Vec<CargoRoll>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoRoll {
+    pub kind: ItemKind,
+    pub chance: f64,
+    pub min_quantity: u32,
+    pub max_quantity: u32,
+}
+
+impl SpawnShip {
+    fn validate_cargo(&self, problems: &mut Vec<String>) {
+        let id = &self.id;
+        for (index, roll) in self.cargo_rolls.iter().enumerate() {
+            let entry = index + 1;
+            if !(0.0..=1.0).contains(&roll.chance) {
+                problems.push(format!(
+                    "ship {id:?}: cargo_rolls entry {entry} chance must be between 0 and 1"
+                ));
+            }
+            if roll.min_quantity > roll.max_quantity {
+                problems.push(format!(
+                    "ship {id:?}: cargo_rolls entry {entry} min_quantity exceeds max_quantity"
+                ));
+            }
+        }
+
+        // All visible and hidden stacks can end up in the same debris inventory.
+        let fixed = self
+            .visible_stacks
+            .iter()
+            .chain(&self.hidden_stacks)
+            .map(|stack| (stack.kind, stack.quantity));
+        let rolled = self
+            .cargo_rolls
+            .iter()
+            .filter(|roll| roll.chance > 0.0)
+            .map(|roll| (roll.kind, roll.max_quantity));
+        let mut totals = HashMap::<ItemKind, u32>::new();
+        for (kind, quantity) in fixed.chain(rolled) {
+            let total = totals.entry(kind).or_default();
+            match total.checked_add(quantity) {
+                Some(sum) => *total = sum,
+                None => problems.push(format!(
+                    "ship {id:?}: combined cargo quantity for {kind:?} exceeds {}",
+                    u32::MAX
+                )),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub enum SpawnTarget {
+    Ship(String),
+    Debris,
+    Nothing,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnEntry {
+    pub target: SpawnTarget,
+    weight: u32,
+    #[serde(default)]
+    weight_per_depth: u32,
+}
+
+/// Controls the number of spawn-table rolls for a room.
+/// See attempt_count for exact implementation
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnAttempts {
+    min: u32,       // min roll, before offset
+    max: u32,       // max roll, before offset
+    offset: i32,    // flat modifier to roll attempts
+    per_depth: u32, // additional rolls per level beyond the first
+    #[serde(default = "uncapped_rolls")]
+    max_rolls: u64, // Optional: hard max to number of rolls
+}
+
+fn uncapped_rolls() -> u64 {
+    u64::MAX
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnTable {
+    pub id: String,
+    attempts: SpawnAttempts,
+    pub entries: Vec<SpawnEntry>,
+}
+
+impl SpawnTable {
+    pub fn attempt_count(&self, depth: i32, rng: &mut impl RngExt) -> u64 {
+        let attempts = &self.attempts;
+        let roll = i64::from(rng.random_range(attempts.min..=attempts.max));
+        let increase = i64::from(depth_steps(depth)) * i64::from(attempts.per_depth);
+        let adjusted = (roll + i64::from(attempts.offset) + increase).max(0) as u64;
+        adjusted.min(attempts.max_rolls)
+    }
+
+    pub fn distribution(&self, depth: i32) -> WeightedIndex<u128> {
+        let steps = u128::from(depth_steps(depth));
+        WeightedIndex::new(
+            self.entries
+                .iter()
+                .map(|entry| u128::from(entry.weight) + u128::from(entry.weight_per_depth) * steps),
+        )
+        .expect("a validated spawn table has positive total weight")
+    }
+}
+
+fn depth_steps(depth: i32) -> u32 {
+    (depth.max(1) - 1) as u32
+}
+
+#[derive(Debug, Resource)]
+pub struct SpawnTables {
+    ships: HashMap<String, SpawnShip>,
+    tables: HashMap<String, SpawnTable>,
+}
+
+impl SpawnTables {
+    pub fn load(path: &Path, chassis: &ShipChassisCatalog) -> Result<Self, String> {
+        let contents = fs::read_to_string(path)
+            .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
+        Self::parse(&contents, chassis).map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    pub(crate) fn parse(contents: &str, chassis: &ShipChassisCatalog) -> Result<Self, String> {
+        let file: SpawnFile =
+            ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
+
+        let mut ships = HashMap::with_capacity(file.ships.len());
+        let mut tables = HashMap::with_capacity(file.tables.len());
+        let mut problems = Vec::new();
+
+        for ship in file.ships {
+            let id = ship.id.clone();
+            if id.is_empty() || id.trim() != id {
+                problems.push(format!("invalid spawn ship ID {id:?}"));
+            }
+            if ship.name.trim().is_empty() {
+                problems.push(format!("ship {id:?}: name must not be blank"));
+            }
+            if cp437_index(ship.glyph).is_none() {
+                problems.push(format!("ship {id:?}: unsupported glyph {:?}", ship.glyph));
+            }
+            if chassis.get(&ship.chassis).is_none() {
+                problems.push(format!("ship {id:?}: unknown chassis {:?}", ship.chassis));
+            }
+            ship.validate_cargo(&mut problems);
+            if ships.insert(id.clone(), ship).is_some() {
+                problems.push(format!("duplicate spawn ship ID {id:?}"));
+            }
+        }
+
+        for table in file.tables {
+            let id = table.id.clone();
+            if id.is_empty() || id.trim() != id {
+                problems.push(format!("invalid spawn table ID {id:?}"));
+            }
+            if table.attempts.min > table.attempts.max {
+                problems.push(format!("table {id:?}: attempts.min exceeds attempts.max"));
+            }
+            if !table.entries.iter().any(|entry| entry.weight > 0) {
+                problems.push(format!(
+                    "table {id:?}: no positive entry weights at depth 1"
+                ));
+            }
+            for entry in &table.entries {
+                if let SpawnTarget::Ship(ship) = &entry.target {
+                    if !ships.contains_key(ship) {
+                        problems.push(format!("table {id:?}: unknown spawn ship {ship:?}"));
+                    }
+                }
+            }
+            if tables.insert(id.clone(), table).is_some() {
+                problems.push(format!("duplicate spawn table ID {id:?}"));
+            }
+        }
+
+        if !tables.contains_key(EMPTY_SPACE_TABLE) {
+            problems.push(format!(
+                "missing required spawn table {EMPTY_SPACE_TABLE:?}"
+            ));
+        }
+
+        if problems.is_empty() {
+            Ok(Self { ships, tables })
+        } else {
+            Err(format!(
+                "spawn table validation failed:\n- {}",
+                problems.join("\n- ")
+            ))
+        }
+    }
+
+    pub fn table(&self, id: &str) -> &SpawnTable {
+        self.tables
+            .get(id)
+            .unwrap_or_else(|| panic!("missing validated spawn table {id:?}"))
+    }
+
+    pub fn ship(&self, id: &str) -> &SpawnShip {
+        self.ships
+            .get(id)
+            .unwrap_or_else(|| panic!("missing validated spawn ship {id:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ship_chassis::{test_catalog, SHIP_CHASSIS_PATH};
+    use rand::{distr::Distribution, rngs::StdRng, SeedableRng};
+
+    const TABLES: &str = r#"(
+        ships: [
+            (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small"),
+        ],
+        tables: [
+            (id: "empty_space", attempts: (min: 1, max: 1, offset: -2, per_depth: 2), entries: [
+                (target: Ship("escort"), weight: 2, weight_per_depth: 3),
+                (target: Debris, weight: 0),
+                (target: Nothing, weight: 1),
+            ]),
+        ],
+    )"#;
+
+    #[test]
+    fn shipped_spawn_tables_match_the_shipped_chassis() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let chassis = ShipChassisCatalog::load(&root.join(SHIP_CHASSIS_PATH)).unwrap();
+        SpawnTables::load(&root.join(SPAWN_TABLES_PATH), &chassis)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    #[test]
+    fn spawn_table_scales_attempts_and_weights_by_depth() {
+        let catalog = SpawnTables::parse(TABLES, &test_catalog(1000)).unwrap();
+        let table = catalog.table(EMPTY_SPACE_TABLE);
+        let mut rng = StdRng::seed_from_u64(42);
+
+        assert_eq!(table.attempt_count(1, &mut rng), 0);
+        assert_eq!(table.attempt_count(3, &mut rng), 3);
+        assert_eq!(table.distribution(1).weight(0), Some(2));
+        let deep = table.distribution(3);
+        assert_eq!(deep.weight(0), Some(8));
+        assert_eq!(deep.weight(1), Some(0));
+        assert_eq!(deep.weight(2), Some(1));
+        for _ in 0..50 {
+            assert_ne!(deep.sample(&mut rng), 1);
+        }
+    }
+
+    #[test]
+    fn spawn_table_caps_attempts_after_depth_scaling() {
+        let capped = TABLES.replace("per_depth: 2)", "per_depth: 2, max_rolls: 2)");
+        let catalog = SpawnTables::parse(&capped, &test_catalog(1000)).unwrap();
+        let table = catalog.table(EMPTY_SPACE_TABLE);
+        let mut rng = StdRng::seed_from_u64(42);
+
+        assert_eq!(table.attempt_count(1, &mut rng), 0);
+        assert_eq!(table.attempt_count(2, &mut rng), 1);
+        assert_eq!(table.attempt_count(3, &mut rng), 2);
+        assert_eq!(table.attempt_count(100, &mut rng), 2);
+    }
+
+    #[test]
+    fn spawn_ship_cargo_lists_can_be_omitted_or_empty() {
+        let chassis = test_catalog(1000);
+        let explicit = TABLES.replace(
+            "glyph: 'e'",
+            "glyph: 'e', visible_stacks: [], hidden_stacks: [], cargo_rolls: []",
+        );
+        for contents in [TABLES, &explicit] {
+            let catalog = SpawnTables::parse(contents, &chassis).unwrap();
+            let ship = catalog.ship("escort");
+            assert!(ship.visible_stacks.is_empty());
+            assert!(ship.hidden_stacks.is_empty());
+            assert!(ship.cargo_rolls.is_empty());
+        }
+    }
+
+    #[test]
+    fn spawn_tables_reject_invalid_entries_and_references() {
+        let chassis = test_catalog(1000);
+        for (contents, expected) in [
+            (
+                TABLES.replace("chassis_pirate_small", "no_such_chassis"),
+                "unknown chassis \"no_such_chassis\"",
+            ),
+            (TABLES.replace("'e'", "'🚀'"), "unsupported glyph"),
+            (
+                TABLES.replace(
+                    "glyph: 'e'",
+                    "glyph: 'e', visible_stacks: [(kind: UnknownItem, quantity: 1)]",
+                ),
+                "UnknownItem",
+            ),
+            (
+                TABLES.replace(
+                    "glyph: 'e'",
+                    "glyph: 'e', visible_stacks: [(kind: Spices, quantity: 4294967292)], \
+                     hidden_stacks: [(kind: Spices, quantity: 1)], \
+                     cargo_rolls: [(kind: Spices, chance: 0.4, min_quantity: 1, max_quantity: 3)]",
+                ),
+                "combined cargo quantity for Spices exceeds",
+            ),
+            (
+                TABLES.replace(
+                    "glyph: 'e'",
+                    "glyph: 'e', cargo_rolls: [(kind: Scrap, chance: 1.1, min_quantity: 1, max_quantity: 2)]",
+                ),
+                "cargo_rolls entry 1 chance must be between 0 and 1",
+            ),
+            (
+                TABLES.replace(
+                    "glyph: 'e'",
+                    "glyph: 'e', cargo_rolls: [(kind: Scrap, chance: 0.5, min_quantity: 3, max_quantity: 2)]",
+                ),
+                "cargo_rolls entry 1 min_quantity exceeds max_quantity",
+            ),
+            (
+                TABLES.replace("Ship(\"escort\")", "Ship(\"missing\")"),
+                "unknown spawn ship \"missing\"",
+            ),
+            (
+                TABLES.replace("empty_space", "other_room"),
+                "missing required spawn table \"empty_space\"",
+            ),
+            (
+                TABLES.replace("min: 1", "min: 2"),
+                "attempts.min exceeds attempts.max",
+            ),
+            (
+                TABLES.replace("weight: 1", "weight: 0").replace("weight: 2", "weight: 0"),
+                "no positive entry weights",
+            ),
+            (
+                TABLES.replace(
+                    "id: \"escort\", name: \"Escort\", glyph: 'e', chassis: \"chassis_pirate_small\"),",
+                    "id: \"escort\", name: \"Escort\", glyph: 'e', chassis: \"chassis_pirate_small\"),\
+                     (id: \"escort\", name: \"Duplicate\", glyph: 'd', chassis: \"chassis_pirate_small\"),",
+                ),
+                "duplicate spawn ship ID \"escort\"",
+            ),
+            (
+                TABLES.replace("offset: -2", "offsat: -2"),
+                "offsat",
+            ),
+        ] {
+            let error = SpawnTables::parse(&contents, &chassis).unwrap_err();
+            assert!(error.contains(expected), "expected {expected:?} in {error}");
+        }
+    }
+}

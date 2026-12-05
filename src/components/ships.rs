@@ -6,14 +6,15 @@ pub struct Player;
 
 /// Component that identifies a Pirate
 #[derive(Component)]
-pub enum Pirate {
-    Small, // Small pirates are weak and drop few good items
-    Big,   // Big pirates always drop a repair kit
-}
+pub struct Pirate;
 
 /// Component that identifies a Ship
 #[derive(Component)]
 pub struct Ship;
+
+/// Stable ID of the chassis currently fitted to this ship.
+#[derive(Component, Debug)]
+pub struct ShipChassis(pub String);
 
 /// Component containing ship stats, such as those used for combat
 #[derive(Component, Debug)]

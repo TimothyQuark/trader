@@ -22,11 +22,13 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 mod geometry;
 mod logging;
 pub mod ship_chassis;
+mod spawn_tables;
 mod spawner;
 mod text;
 mod utilities;
 
 use ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH};
+use spawn_tables::{SpawnTables, SPAWN_TABLES_PATH};
 
 mod resources;
 use resources::RunProgress;
@@ -78,15 +80,23 @@ pub enum AppState {
 
 fn main() -> AppExit {
     let mut app = App::new();
+
     // Keep Bevy's panic handler and logger first so catalog failures are logged
     // even if the window or renderer cannot be initialized.
     app.add_plugins((PanicHandlerPlugin, logging::plugin()));
 
-    let chassis_path = FileAssetReader::get_base_path().join(SHIP_CHASSIS_PATH);
-    let chassis = match ShipChassisCatalog::load(&chassis_path) {
+    let asset_base = FileAssetReader::get_base_path();
+    let chassis = match ShipChassisCatalog::load(&asset_base.join(SHIP_CHASSIS_PATH)) {
         Ok(chassis) => chassis,
         Err(error) => {
             error!("Could not load ship chassis catalog: {error}");
+            return AppExit::error();
+        }
+    };
+    let spawn_tables = match SpawnTables::load(&asset_base.join(SPAWN_TABLES_PATH), &chassis) {
+        Ok(spawn_tables) => spawn_tables,
+        Err(error) => {
+            error!("Could not load spawn tables: {error}");
             return AppExit::error();
         }
     };
@@ -97,7 +107,7 @@ fn main() -> AppExit {
 
     // App Builder.
     app.insert_resource(chassis)
-        // Window example: https://github.com/bevyengine/bevy/blob/v0.17.2/examples/window/window_settings.rs
+        .insert_resource(spawn_tables)
         .add_plugins(
             DefaultPlugins
                 .build()

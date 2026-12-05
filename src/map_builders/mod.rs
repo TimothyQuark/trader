@@ -6,6 +6,8 @@ use bevy::prelude::*;
 use crate::components::common::DeleteOnNewLevel;
 use crate::components::{map::Position, ships::Player};
 use crate::resources::RunProgress;
+use crate::ship_chassis::ShipChassisCatalog;
+use crate::spawn_tables::SpawnTables;
 use crate::systems::{
     map::{Map, MapTileType},
     terminal::GameLog,
@@ -32,6 +34,8 @@ pub fn build_new_map(
     mut progress: ResMut<RunProgress>,
     game_time: Res<GameTime>,
     mut game_log: ResMut<GameLog>,
+    chassis: Res<ShipChassisCatalog>,
+    spawn_tables: Res<SpawnTables>,
 ) {
     // First, delete all entities that do not carry over to new levels
     for entity in d_query.iter() {
@@ -88,7 +92,7 @@ pub fn build_new_map(
     player_query.single_mut().unwrap().y = player_pos.y;
 
     // Spawn entities on the map
-    result.spawn_entities(&mut commands);
+    result.spawn_entities(&mut commands, &chassis, &spawn_tables);
 
     // depth is incremented when the map has finished building
     progress.depth += 1;
@@ -99,7 +103,12 @@ pub fn build_new_map(
 
 pub trait MapBuilder {
     fn build_map(&mut self);
-    fn spawn_entities(&mut self, commands: &mut Commands);
+    fn spawn_entities(
+        &mut self,
+        commands: &mut Commands,
+        chassis: &ShipChassisCatalog,
+        spawn_tables: &SpawnTables,
+    );
     fn get_map(&self) -> Map;
     fn get_starting_position(&self) -> Position;
     // fn get_snapshot_history(&self) -> Vec<Map>;

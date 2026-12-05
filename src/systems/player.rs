@@ -2,17 +2,21 @@ use bevy::prelude::*;
 
 use crate::components::{
     common::GameName,
-    inventory::{Inventory, ItemKind},
+    inventory::ItemKind,
     map::Position,
     rendering::Renderable,
-    ships::{Player, Ship, ShipStats},
+    ships::{Player, Ship},
     timers::{HealthTimer, WaitTimer},
 };
+use crate::ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS};
 
 /// Spawn the player entity
-pub fn init_player(mut commands: Commands) {
+pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
     warn!("----- Player initialized -----");
-    let mut cargo = Inventory::with_capacity(1000);
+    let (chassis, stats, mut cargo) = catalog
+        .get(INITIAL_PLAYER_CHASSIS)
+        .expect("player chassis validated at startup")
+        .spawn_components();
     cargo.credits = 100;
 
     // Player always spawns with a Repair Kit at the start
@@ -36,45 +40,43 @@ pub fn init_player(mut commands: Commands) {
             render_order: 0,
         })
         .insert(Position { x: 0, y: 0 })
-        .insert(ShipStats {
-            fuel: 100,
-            speed: 2,
-            max_health: 10,
-            curr_health: 10,
-            health_regen: 10,
-            armor: 0,
-            max_shields: 5,
-            curr_shields: 5,
-            shield_regen: 1,
-            melee_speed: 2,
-            melee_dmg: 4,
-            ranged_speed: 5,
-            ranged_dmg: 1,
-        })
         .insert(HealthTimer { turns: 0 })
-        .insert(cargo)
+        .insert((chassis, stats, cargo))
         .id();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        components::{
+            inventory::Inventory,
+            ships::{ShipChassis, ShipStats},
+        },
+        ship_chassis::test_catalog,
+    };
 
     #[test]
-    fn verify_fresh_player_inventory() {
+    fn fresh_player_uses_configured_chassis_and_starts_with_cargo() {
         let mut app = App::new();
-        app.add_systems(Startup, init_player);
+        app.insert_resource(test_catalog(175))
+            .add_systems(Startup, init_player);
         app.update();
 
         let world = app.world_mut();
-        let cargo = world
-            .query_filtered::<&Inventory, With<Player>>()
+        let (chassis, stats, cargo) = world
+            .query_filtered::<(&ShipChassis, &ShipStats, &Inventory), With<Player>>()
             .single(world)
             .unwrap();
+        assert_eq!(chassis.0, INITIAL_PLAYER_CHASSIS);
+        assert_eq!(stats.fuel, 41);
+        assert_eq!((stats.curr_health, stats.max_health), (14, 14));
+        assert_eq!((stats.curr_shields, stats.max_shields), (6, 6));
         let [kit] = cargo.stacks() else {
             panic!("expected one starting stack")
         };
         assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 2));
-        assert_eq!((cargo.used_weight(), cargo.capacity), (50, 1000));
+        assert_eq!(cargo.credits, 100);
+        assert_eq!((cargo.used_weight(), cargo.capacity), (50, 175));
     }
 }

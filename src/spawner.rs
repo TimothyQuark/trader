@@ -5,92 +5,33 @@ use bevy::prelude::*;
 use bevy::color::palettes::basic;
 use bevy::color::palettes::css;
 
-use rand::rngs::StdRng;
+use rand::{distr::Distribution, rngs::StdRng};
 use rand::{RngExt, SeedableRng};
 
 use crate::components::common::DeleteOnNewLevel;
-use crate::components::ships::ShipStats;
 use crate::components::timers::WaitTimer;
 use crate::components::{
     common::GameName,
-    inventory::{Debris, Inventory, ItemKind},
+    inventory::{Debris, Inventory},
     map::{BlockTile, Position},
     rendering::Renderable,
     ships::{Pirate, Ship},
 };
 use crate::geometry::Rect;
+use crate::ship_chassis::ShipChassisCatalog;
+use crate::spawn_tables::{SpawnShip, SpawnTable, SpawnTables, SpawnTarget};
 use crate::systems::map::{Map, MapTileType};
 
-// Max number of spawns before modification, should eventually be broken down
-// into items and ships and  clearly map to map depth
-// const MAX_SPAWNS: i32 = 7;
-const MAX_SPAWN: i32 = 10;
-
-pub struct RandomEntry {
-    name: String,
-    weight: i32,
-}
-
-impl RandomEntry {
-    pub fn new<S: ToString>(name: S, weight: i32) -> RandomEntry {
-        RandomEntry {
-            name: name.to_string(),
-            weight,
-        }
-    }
-}
-
-pub struct RandomTable {
-    entries: Vec<RandomEntry>,
-    total_weight: i32,
-}
-
-impl RandomTable {
-    pub fn new() -> RandomTable {
-        RandomTable {
-            entries: Vec::new(),
-            total_weight: 0,
-        }
-    }
-
-    pub fn add<S: ToString>(mut self, name: S, weight: i32) -> RandomTable {
-        if weight > 0 {
-            self.total_weight += weight;
-            self.entries
-                .push(RandomEntry::new(name.to_string(), weight));
-        }
-        self
-    }
-
-    pub fn roll(&self, rng: &mut StdRng) -> String {
-        if self.total_weight == 0 {
-            return "None".to_string();
-        }
-        let mut roll = rng.random_range(1..self.total_weight);
-        let mut index: usize = 0;
-
-        while roll > 0 {
-            if roll < self.entries[index].weight {
-                return self.entries[index].name.clone();
-            }
-
-            roll -= self.entries[index].weight;
-            index += 1;
-        }
-
-        "None".to_string()
-    }
-}
-
-fn room_table(map_depth: i32) -> RandomTable {
-    RandomTable::new()
-        .add("Small Pirate", 10)
-        .add("Big Pirate", 2 + map_depth)
-        .add("Debris", 1)
-}
-
 /// Spawn a room, including attached entities
-pub fn spawn_room(commands: &mut Commands, room: &Rect, map: &Map, map_depth: i32) {
+pub fn spawn_room(
+    commands: &mut Commands,
+    room: &Rect,
+    map: &Map,
+    map_depth: i32,
+    table_id: &str,
+    spawn_tables: &SpawnTables,
+    chassis: &ShipChassisCatalog,
+) {
     let mut possible_targets: Vec<usize> = Vec::new();
 
     for y in room.y1 + 1..room.y2 {
@@ -103,28 +44,40 @@ pub fn spawn_room(commands: &mut Commands, room: &Rect, map: &Map, map_depth: i3
     }
 
     // Each room spawns its own entities
-    spawn_region(commands, &possible_targets, &map, map_depth);
+    spawn_region(
+        commands,
+        possible_targets,
+        map,
+        map_depth,
+        spawn_tables.table(table_id),
+        spawn_tables,
+        chassis,
+    );
 }
 
 /// Spawn entities inside a region
-pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_depth: i32) {
-    info!(map_depth, "Spawning region");
-
-    let spawn_table = room_table(map_depth);
-    let mut spawn_points: HashMap<usize, String> = HashMap::new();
-    let mut areas: Vec<usize> = Vec::from(area);
+fn spawn_region(
+    commands: &mut Commands,
+    mut areas: Vec<usize>,
+    map: &Map,
+    map_depth: i32,
+    table: &SpawnTable,
+    spawn_tables: &SpawnTables,
+    chassis: &ShipChassisCatalog,
+) {
+    info!(map_depth, table = %table.id, "Spawning region");
 
     let mut rng = StdRng::from_rng(&mut rand::rng());
-    let num_spawns = i32::min(
-        areas.len() as i32,
-        rng.random_range(1..MAX_SPAWN) + (map_depth - 1) - 3,
-    );
+    let num_spawns = table
+        .attempt_count(map_depth, &mut rng)
+        .min(areas.len() as u64) as usize;
 
     if num_spawns == 0 {
         return;
     }
 
-    // Spawn entities listed in spawn_table (currently only really pirates and debris)
+    let distribution = table.distribution(map_depth);
+    let mut spawn_points = HashMap::with_capacity(num_spawns);
     for _ in 0..num_spawns {
         let array_index = if areas.len() == 1 {
             0usize
@@ -133,47 +86,55 @@ pub fn spawn_region(commands: &mut Commands, area: &[usize], map: &Map, map_dept
         };
 
         let map_idx = areas[array_index];
-        spawn_points.insert(map_idx, spawn_table.roll(&mut rng));
+        let entry = &table.entries[distribution.sample(&mut rng)];
+        spawn_points.insert(map_idx, &entry.target);
         areas.remove(array_index);
     }
 
-    for spawn in spawn_points.iter() {
-        spawn_random_entity(commands, &spawn, &map);
+    for (map_idx, target) in spawn_points {
+        spawn_random_entity(commands, map_idx, target, map, spawn_tables, chassis);
     }
 }
 
-fn spawn_random_entity(commands: &mut Commands, spawn: &(&usize, &String), map: &Map) {
-    let x = (*spawn.0 as u32 % map.width) as i32;
-    let y = (*spawn.0 as u32 / map.width) as i32;
+fn spawn_random_entity(
+    commands: &mut Commands,
+    map_idx: usize,
+    target: &SpawnTarget,
+    map: &Map,
+    spawn_tables: &SpawnTables,
+    chassis: &ShipChassisCatalog,
+) {
+    let (x, y) = map.idx_xy(map_idx);
+    let (x, y) = (x as i32, y as i32);
 
-    match spawn.1.as_ref() {
-        "Small Pirate" => spawn_small_pirate(commands, x, y),
-        "Big Pirate" => spawn_big_pirate(commands, x, y),
-        "Debris" => spawn_debris(commands, x, y, Inventory::default()), // Spawned debris is empty, in future spawn rare items
-        "None" => {}
-        _ => {
-            panic!("Attempting to spawn unknown entity: {}", spawn.1);
+    match target {
+        SpawnTarget::Ship(id) => {
+            pirate(commands, x, y, spawn_tables.ship(id), chassis);
         }
+        SpawnTarget::Debris => spawn_debris(commands, x, y, Inventory::default()),
+        SpawnTarget::Nothing => {}
     }
 }
 
-fn pirate(commands: &mut Commands, x: i32, y: i32, variant: Pirate) {
+fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &ShipChassisCatalog) {
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
-    let (glyph, name) = match variant {
-        Pirate::Small => ('p', "Small Pirate"),
-        Pirate::Big => ('P', "Big Pirate"),
-    };
-
-    // Randomly roll inventory
-    let mut cargo = roll_pirate_cargo(&mut rng);
-
-    // Populate hidden inventory
-    match variant {
-        Pirate::Small => {}
-        Pirate::Big => {
-            cargo.add_hidden(ItemKind::RepairKit, 1);
+    let (chassis, stats, mut cargo) = chassis
+        .get(&ship.chassis)
+        .unwrap_or_else(|| panic!("missing validated pirate chassis {:?}", ship.chassis))
+        .spawn_components();
+    for roll in &ship.cargo_rolls {
+        if rng.random_bool(roll.chance) {
+            let quantity = rng.random_range(roll.min_quantity..=roll.max_quantity);
+            cargo.add(roll.kind, quantity);
         }
+    }
+
+    for stack in &ship.visible_stacks {
+        cargo.add(stack.kind, stack.quantity);
+    }
+    for stack in &ship.hidden_stacks {
+        cargo.add_hidden(stack.kind, stack.quantity);
     }
 
     commands
@@ -181,59 +142,21 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, variant: Pirate) {
         .insert(DeleteOnNewLevel)
         .insert(Position { x, y })
         .insert(Renderable {
-            glyph,
+            glyph: ship.glyph,
             fg: basic::RED.into(),
             bg: None,
             render_order: 2,
         })
-        .insert(variant)
+        .insert(Pirate)
         .insert(Ship)
         .insert(GameName {
-            name: name.to_string(),
+            name: ship.name.clone(),
             l_name: None,
         })
         .insert(BlockTile {})
         .insert(WaitTimer { turns: 0 })
-        .insert(Name::new(name.to_string()))
-        .insert(ShipStats {
-            fuel: 100,
-            speed: 2,
-            max_health: 3,
-            curr_health: 3,
-            health_regen: 0,
-            armor: 2,
-            max_shields: 4,
-            curr_shields: 4,
-            shield_regen: 0,
-            melee_speed: 4,
-            melee_dmg: 1,
-            ranged_speed: 20,
-            ranged_dmg: 1,
-        })
-        .insert(cargo); // Inventory
-}
-
-fn spawn_small_pirate(commands: &mut Commands, x: i32, y: i32) {
-    // TODO: Give pirates small random values to their stats, i.e. change function arguments of pirate
-    // to accept range of values
-    pirate(commands, x, y, Pirate::Small);
-}
-
-fn spawn_big_pirate(commands: &mut Commands, x: i32, y: i32) {
-    pirate(commands, x, y, Pirate::Big);
-}
-
-fn roll_pirate_cargo(rng: &mut StdRng) -> Inventory {
-    let mut cargo = Inventory::with_capacity(50);
-
-    if rng.random_bool(0.40) {
-        cargo.add(ItemKind::Spices, rng.random_range(1..=3));
-    }
-    if rng.random_bool(0.25) {
-        cargo.add(ItemKind::Plastics, rng.random_range(1..=2));
-    }
-
-    cargo
+        .insert(Name::new(ship.name.clone()))
+        .insert((chassis, stats, cargo));
 }
 
 // Debris that has been searched and is empty is marked as such
@@ -285,6 +208,103 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
             inventory,
         ));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        components::{
+            inventory::ItemKind,
+            ships::{ShipChassis, ShipStats},
+        },
+        ship_chassis::test_catalog,
+    };
+
+    #[test]
+    fn rooms_spawn_their_configured_ships_with_distinct_chassis() {
+        let mut app = App::new();
+        let chassis = test_catalog(1000);
+        let tables = SpawnTables::parse(
+            r#"(
+                ships: [
+                    (id: "escort", name: "Test Escort", glyph: 'e', chassis: "chassis_pirate_small"),
+                    (
+                        id: "raider", name: "Test Raider", glyph: 'r', chassis: "chassis_pirate_big",
+                        visible_stacks: [(kind: Scrap, quantity: 2)],
+                        hidden_stacks: [(kind: RepairKit, quantity: 3)],
+                        cargo_rolls: [
+                            (kind: Spices, chance: 1.0, min_quantity: 4, max_quantity: 4),
+                            (kind: Plastics, chance: 0.0, min_quantity: 5, max_quantity: 5),
+                        ],
+                    ),
+                ],
+                tables: [
+                    (id: "empty_space", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
+                      entries: [(target: Ship("escort"), weight: 1)]),
+                    (id: "second_room", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
+                      entries: [(target: Ship("raider"), weight: 1)]),
+                ],
+            )"#,
+            &chassis,
+        )
+        .unwrap();
+        app.insert_resource(chassis)
+            .insert_resource(tables)
+            .add_systems(
+                Startup,
+                |mut commands: Commands,
+                 chassis: Res<ShipChassisCatalog>,
+                 tables: Res<SpawnTables>| {
+                    let mut map = Map::new(6, 3);
+                    map.tiles.fill(MapTileType::Space);
+                    for (left, table) in [(0, "empty_space"), (3, "second_room")] {
+                        let room = Rect::new(left, 0, 2, 2);
+                        spawn_room(&mut commands, &room, &map, 1, table, &tables, &chassis);
+                    }
+                },
+            );
+        app.update();
+
+        let world = app.world_mut();
+        let mut pirates = world.query_filtered::<(
+            &Position,
+            &GameName,
+            &Renderable,
+            &ShipChassis,
+            &ShipStats,
+            &Inventory,
+        ), With<Pirate>>();
+        let mut ships: Vec<_> = pirates.iter(world).collect();
+        ships.sort_by_key(|(position, ..)| position.x);
+        assert_eq!(ships.len(), 2);
+        let (_, _, _, _, _, escort_cargo) = ships[0];
+        let (_, _, _, _, _, raider_cargo) = ships[1];
+        assert!(escort_cargo.stacks().is_empty());
+        assert_eq!(raider_cargo.quantity(ItemKind::Scrap), 2);
+        assert_eq!(raider_cargo.quantity(ItemKind::RepairKit), 0);
+        assert_eq!(raider_cargo.quantity(ItemKind::Spices), 4);
+        assert_eq!(raider_cargo.quantity(ItemKind::Plastics), 0);
+        let surviving = raider_cargo
+            .surviving_cargo(&mut StdRng::seed_from_u64(42))
+            .expect("hidden cargo is guaranteed to survive");
+        assert_eq!(surviving.quantity(ItemKind::RepairKit), 3);
+
+        for (
+            (position, name, renderable, chassis, stats, cargo),
+            (x, expected_name, glyph, id, health, capacity),
+        ) in ships.into_iter().zip([
+            (1, "Test Escort", 'e', "chassis_pirate_small", 3, 75),
+            (4, "Test Raider", 'r', "chassis_pirate_big", 8, 120),
+        ]) {
+            assert_eq!((position.x, position.y), (x, 1));
+            assert_eq!(name.name, expected_name);
+            assert_eq!(renderable.glyph, glyph);
+            assert_eq!(chassis.0, id);
+            assert_eq!((stats.curr_health, stats.max_health), (health, health));
+            assert_eq!(cargo.capacity, capacity);
+        }
+    }
 }
 
 // fn health_potion(commands: &mut Commands, x: i32, y: i32) {

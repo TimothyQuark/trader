@@ -7,13 +7,14 @@ use std::{
 use bevy::prelude::Resource;
 use serde::Deserialize;
 
+use crate::components::{
+    inventory::Inventory,
+    ships::{ShipChassis, ShipStats},
+};
+
 pub const SHIP_CHASSIS_PATH: &str = "assets/data/ship_chassis.ron";
 
-const REQUIRED_CHASSIS: [&str; 3] = [
-    "chassis_init_player",
-    "chassis_pirate_small",
-    "chassis_pirate_big",
-];
+pub const INITIAL_PLAYER_CHASSIS: &str = "chassis_init_player";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +28,32 @@ pub struct ChassisDefinition {
     pub id: String,
     pub cargo_capacity: u32,
     pub stats: ChassisStats,
+}
+
+impl ChassisDefinition {
+    /// Initializes a fresh ship with full health and shields and an empty cargo hold.
+    pub fn spawn_components(&self) -> (ShipChassis, ShipStats, Inventory) {
+        let stats = &self.stats;
+        (
+            ShipChassis(self.id.clone()),
+            ShipStats {
+                fuel: stats.starting_fuel,
+                speed: stats.speed,
+                curr_health: stats.max_health,
+                max_health: stats.max_health,
+                health_regen: stats.health_regen,
+                curr_shields: stats.max_shields,
+                max_shields: stats.max_shields,
+                shield_regen: stats.shield_regen,
+                armor: stats.armor,
+                melee_speed: stats.melee_speed,
+                melee_dmg: stats.melee_dmg,
+                ranged_speed: stats.ranged_speed,
+                ranged_dmg: stats.ranged_dmg,
+            },
+            Inventory::with_capacity(self.cargo_capacity),
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,10 +124,10 @@ impl ShipChassisCatalog {
             }
         }
 
-        for id in REQUIRED_CHASSIS {
-            if !chassis.contains_key(id) {
-                problems.push(format!("missing required chassis {id:?}"));
-            }
+        if !chassis.contains_key(INITIAL_PLAYER_CHASSIS) {
+            problems.push(format!(
+                "missing required chassis {INITIAL_PLAYER_CHASSIS:?}"
+            ));
         }
 
         if problems.is_empty() {
@@ -115,9 +142,17 @@ impl ShipChassisCatalog {
 }
 
 #[cfg(test)]
+pub(crate) use tests::test_catalog;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    const SMALL_PIRATE_CHASSIS: &str = "chassis_pirate_small";
+    const BIG_PIRATE_CHASSIS: &str = "chassis_pirate_big";
+
+    // Base entry which should contain all ChassisDefinition and
+    // child struct entries
     const ENTRY: &str = r#"(
         id: "test_chassis",
         cargo_capacity: 75,
@@ -137,17 +172,35 @@ mod tests {
     )"#;
 
     fn with_required_entries(extra_entries: &str) -> String {
-        let [player, small, big] = REQUIRED_CHASSIS.map(|id| ENTRY.replace("test_chassis", id));
-        format!("(chassis: [{player}, {small}, {big}, {extra_entries}])")
+        let player = ENTRY.replace("test_chassis", INITIAL_PLAYER_CHASSIS);
+        format!("(chassis: [{player}, {extra_entries}])")
+    }
+
+    pub(crate) fn test_catalog(player_capacity: u32) -> ShipChassisCatalog {
+        let player = ENTRY
+            .replace("test_chassis", INITIAL_PLAYER_CHASSIS)
+            .replace(
+                "cargo_capacity: 75",
+                &format!("cargo_capacity: {player_capacity}"),
+            )
+            .replace("starting_fuel: 100", "starting_fuel: 41")
+            .replace("max_health: 3", "max_health: 14")
+            .replace("max_shields: 0", "max_shields: 6");
+        let small = ENTRY.replace("test_chassis", SMALL_PIRATE_CHASSIS);
+        let big = ENTRY
+            .replace("test_chassis", BIG_PIRATE_CHASSIS)
+            .replace("cargo_capacity: 75", "cargo_capacity: 120")
+            .replace("max_health: 3", "max_health: 8");
+
+        // Return a test catalog, useful for other tests
+        ShipChassisCatalog::parse(&format!("(chassis: [{player}, {small}, {big}])")).unwrap()
     }
 
     #[test]
     fn shipped_ship_chassis_catalog_is_valid() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP_CHASSIS_PATH);
         let catalog = ShipChassisCatalog::load(&path).unwrap_or_else(|error| panic!("{error}"));
-        for id in REQUIRED_CHASSIS {
-            assert!(catalog.get(id).is_some(), "missing shipped chassis {id}");
-        }
+        assert!(catalog.get(INITIAL_PLAYER_CHASSIS).is_some());
     }
 
     #[test]
@@ -196,8 +249,6 @@ mod tests {
             "chassis entry 3 has an empty ID",
             "has surrounding whitespace",
             "missing required chassis \"chassis_init_player\"",
-            "missing required chassis \"chassis_pirate_small\"",
-            "missing required chassis \"chassis_pirate_big\"",
         ] {
             assert!(error.contains(expected), "expected {expected:?} in {error}");
         }

@@ -649,7 +649,9 @@ pub fn update_sidebars(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{components::inventory::ItemKind, systems::player::init_player};
+    use crate::{
+        components::inventory::ItemKind, ship_chassis::test_catalog, systems::player::init_player,
+    };
 
     #[test]
     fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
@@ -751,6 +753,7 @@ mod tests {
         app.init_resource::<Terminal>()
             .init_resource::<GameLog>()
             .init_resource::<RunProgress>()
+            .insert_resource(test_catalog(1000))
             .insert_resource(GameTime { tick: 0 })
             .add_systems(Startup, init_player)
             .add_systems(Update, update_sidebars);

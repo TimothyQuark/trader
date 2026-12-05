@@ -501,6 +501,7 @@ mod tests {
     use super::*;
     use crate::{
         components::{common::GameName, rendering::Renderable},
+        ship_chassis::test_catalog,
         spawner::spawn_debris,
         systems::{
             damage_system::{damage_system, delete_the_dead},
@@ -551,6 +552,7 @@ mod tests {
                 16,
             )))
             .insert_resource(map)
+            .insert_resource(test_catalog(1000))
             .insert_resource(GameTime { tick: 7 })
             .init_resource::<GameLog>()
             .init_resource::<ButtonInput<KeyCode>>()

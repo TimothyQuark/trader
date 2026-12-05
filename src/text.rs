@@ -22,7 +22,11 @@ pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
 }
 
 pub fn char_to_cp437(glyph: char) -> usize {
-    match glyph {
+    cp437_index(glyph).unwrap_or_else(|| panic!("Spriteindex not defined for this char: {glyph}"))
+}
+
+pub fn cp437_index(glyph: char) -> Option<usize> {
+    Some(match glyph {
         '☺' => 1,
         '☻' => 2,
         '♥' => 3,
@@ -293,8 +297,8 @@ pub fn char_to_cp437(glyph: char) -> usize {
         '²' => 253,
         '■' => 254,
 
-        _ => panic!("Spriteindex not defined for this char: {}", glyph),
-    }
+        _ => return None,
+    })
 }
 
 #[allow(dead_code)]

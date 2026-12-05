@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use bevy::prelude::Component;
+use serde::Deserialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 pub enum ItemKind {
     Scrap,
     Spices,
@@ -45,7 +46,8 @@ impl ItemKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ItemStack {
     pub kind: ItemKind,
     pub quantity: u32,
@@ -67,8 +69,7 @@ impl ItemStack {
 
 #[derive(Component, Debug)]
 pub struct Inventory {
-    /// Maximum weight of real cargo that can be transferred into this inventory.
-    pub capacity: u32,
+    pub capacity: u32, // Max weight that fits in cargo
     stacks: Vec<ItemStack>,        // Real inventory that can be used
     hidden_stacks: Vec<ItemStack>, // Hidden inventory, used for guaranteed drops and other systems
 
