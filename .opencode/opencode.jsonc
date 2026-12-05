@@ -33,7 +33,6 @@
     {"action": "shell", "resource": "git log *", "effect": "allow"},
     {"action": "shell", "resource": "git show *", "effect": "allow"},
     {"action": "shell", "resource": "git branch *", "effect": "allow"},
-    {"action": "shell", "resource": "grep *", "effect": "allow"},
     {"action": "shell", "resource": "ls *", "effect": "allow"},
     {"action": "shell", "resource": "echo *", "effect": "allow"},
     {"action": "shell", "resource": "cat *", "effect": "allow"},
@@ -43,6 +42,7 @@
     {"action": "shell", "resource": "tail *", "effect": "allow"},
     {"action": "shell", "resource": "sort *", "effect": "allow"},
     {"action": "shell", "resource": "wc *", "effect": "allow"},
+    {"action": "grep", "resource": "*", "effect": "allow" }, // Built in grep is allowed
 
     // Explicitly allow webfetch for these websites
     {"action": "webfetch", "resource": "https://docs.rs/*", "effect": "allow"},
@@ -51,6 +51,8 @@
     // Explicit ask
     {"action": "shell", "resource": "echo *>", "effect": "ask"},
     {"action": "shell", "resource": "find * -delete*", "effect": "ask"},
+    {"action": "shell", "resource": "grep *", "effect": "ask"}, // Shell grep should ask
+
 
     // Explicit deny
     {"action": "shell", "resource": "git push *", "effect": "deny"},
