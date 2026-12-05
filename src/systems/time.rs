@@ -21,7 +21,7 @@ pub fn increment_time(
 ) {
     // Increment game time
     time.tick += 1;
-    warn!("------- GameTime: {} -------", time.tick);
+    warn!("----------- GameTime: {} ----------", time.tick);
 
     // println!("Increment Time running");
 

@@ -25,7 +25,7 @@ pub fn pirate_ai(
         Query<(Entity, &Position), With<Player>>,
     )>,
 ) {
-    info!("----- Pirate AI running -----");
+    info!("----------  Pirate AI running ----------");
 
     // Keep the borrow checker happy, does not play well with QuerySets
     let goal: Position;

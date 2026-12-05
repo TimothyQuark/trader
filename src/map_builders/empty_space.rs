@@ -79,7 +79,7 @@ impl EmptySpaceBuilder {
 
     /// Lays out the terrain for a given star count and chooses the start and exit tiles.
     fn build(&mut self, rng: &mut StdRng, star_count: usize) {
-        info!("----- Building new EmptySpaceBuilder map -----");
+        info!("---------- Building new EmptySpaceBuilder map ----------");
 
         // Create edge of map (explicit so player knows)
         self.room = Rect::new(1, 1, self.map.width as i32 - 4, self.map.height as i32 - 4);

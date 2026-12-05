@@ -3,6 +3,7 @@
 use std::ops::{Range, RangeInclusive};
 
 use bevy::prelude::*;
+use pathfinding::prelude::astar;
 use rand::{rngs::StdRng, seq::IteratorRandom, RngExt, SeedableRng};
 
 use super::{common::apply_room_to_map, MapBuilder};
@@ -15,15 +16,23 @@ use crate::{
     systems::map::{Map, MapTileType},
 };
 
+// Sectors used to spawn asteroid clusters
 const SECTORS_PER_AXIS: i32 = 4;
 
 // Keep the maximum at or below the number of sectors (16).
 const ASTEROID_CLUSTER_COUNT: RangeInclusive<usize> = 2..=8;
 // Horizontal and vertical radii in tiles, before clipping to the map.
 const ASTEROID_RADIUS_X: RangeInclusive<i32> = 4..=8;
-const ASTEROID_RADIUS_Y: RangeInclusive<i32> = 4..=8;
+const ASTEROID_RADIUS_Y: RangeInclusive<i32> = 4..=6;
 // Chance to fill each tile inside a cluster, except its always-filled center.
-const ASTEROID_FILL_CHANCE: f64 = 0.7;
+const ASTEROID_FILL_CHANCE: f64 = 0.6;
+
+// Weighted A* to find path to wormhole, else clear asteroids in the way
+const ASTEROID_ROUTE_COST: u32 = 6;
+const ROUTE_OVERLAP_COST: u32 = 8;
+
+const WRECK_CLUSTER_COUNT: usize = 5; // Number of wreck clusters per map
+const WRECK_COUNT: RangeInclusive<usize> = 2..=8; // Wrecks per cluster
 
 pub(super) struct GraveyardBuilder {
     map: Map,
@@ -39,18 +48,18 @@ impl GraveyardBuilder {
     }
 
     fn build(&mut self, rng: &mut impl RngExt, cluster_count: usize) {
-        info!("----- Building new GraveyardBuilder map -----");
+        info!("---------- Building new GraveyardBuilder map ----------");
 
-        info!(cluster_count,);
+        info!(asteroid_cluster_count = cluster_count,);
 
         let right = self.map.width as i32 - 1;
         let top = self.map.height as i32 - 1;
         self.map.tiles.fill(MapTileType::Wall);
         apply_room_to_map(&mut self.map, &Rect::new(0, 0, right - 1, top - 1));
 
-        // The inner side columns and bottom row stay clear, connecting the start and exit.
-        let columns = 2..right - 1;
-        let rows = 2..top;
+        // Asteroids can fill any interior tile. The start and exit are opened afterward.
+        let columns = 1..right;
+        let rows = 1..top;
         for (center_x, center_y) in cluster_centers(rng, cluster_count, &columns, &rows) {
             let radius_x = rng.random_range(ASTEROID_RADIUS_X);
             let radius_y = rng.random_range(ASTEROID_RADIUS_Y);
@@ -79,9 +88,31 @@ impl GraveyardBuilder {
         let start_position = self.get_starting_position();
         let start = self.map.xy_idx(start_position.x, start_position.y);
         let exit = self.map.xy_idx(right - 1, rng.random_range(1..top));
+        self.map.tiles[start] = MapTileType::Space;
         self.map.tiles[exit] = MapTileType::Wormhole;
 
+        self.ensure_exit_routes(start, exit);
         self.place_wrecks(rng, start);
+    }
+
+    /// Leaves connected layouts intact; otherwise sketches two routes before carving either.
+    fn ensure_exit_routes(&mut self, start: usize, exit: usize) {
+        if find_route(&self.map, start, exit, None, &[]).is_some() {
+            return;
+        }
+
+        // The outer wall is the only permanent barrier in this builder's terrain.
+        let first = find_route(&self.map, start, exit, Some(ASTEROID_ROUTE_COST), &[])
+            .expect("graveyard interior can be crossed by clearing asteroids");
+        let second = find_route(&self.map, start, exit, Some(ASTEROID_ROUTE_COST), &first)
+            .expect("overlap costs do not block the first graveyard route");
+
+        for index in first.into_iter().chain(second) {
+            if self.map.tiles[index] == MapTileType::Asteroids {
+                self.map.tiles[index] = MapTileType::Space;
+            }
+        }
+        debug_assert!(find_route(&self.map, start, exit, None, &[]).is_some());
     }
 
     /// Picks small groups of wreck sites on open terrain, irrespective of reachability.
@@ -97,9 +128,9 @@ impl GraveyardBuilder {
             })
             .collect();
 
-        for center in open_tiles.iter().copied().sample(rng, 3) {
+        for center in open_tiles.iter().copied().sample(rng, WRECK_CLUSTER_COUNT) {
             let (center_x, center_y) = self.map.idx_xy(center);
-            let wreck_count = rng.random_range(2..=4);
+            let wreck_count = rng.random_range(WRECK_COUNT);
             let sites = open_tiles
                 .iter()
                 .copied()
@@ -113,8 +144,62 @@ impl GraveyardBuilder {
             self.wreck_sites.extend(sites);
         }
 
-        info!(wreck_sites = self.wreck_sites.len());
+        info!(total_wreck_sites = self.wreck_sites.len());
     }
+}
+
+/// Finds an eight-direction route, optionally allowing asteroids at a higher cost.
+fn find_route(
+    map: &Map,
+    start: usize,
+    exit: usize,
+    asteroid_cost: Option<u32>,
+    previous_route: &[usize],
+) -> Option<Vec<usize>> {
+    let (exit_x, exit_y) = map.idx_xy(exit);
+    let width = map.width as i32;
+    let height = map.height as i32;
+    astar(
+        &start,
+        |&index| {
+            let (x, y) = map.idx_xy(index);
+            let (x, y) = (x as i32, y as i32);
+            [
+                (x - 1, y - 1),
+                (x, y - 1),
+                (x + 1, y - 1),
+                (x - 1, y),
+                (x + 1, y),
+                (x - 1, y + 1),
+                (x, y + 1),
+                (x + 1, y + 1),
+            ]
+            .into_iter()
+            .filter_map(move |(x, y)| {
+                if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                    return None;
+                }
+                let next = map.xy_idx(x, y);
+                let cost = match map.tiles[next] {
+                    MapTileType::Space | MapTileType::Wormhole => 1,
+                    MapTileType::Asteroids => asteroid_cost?,
+                    _ => return None,
+                };
+                let overlap = if next != exit && previous_route.contains(&next) {
+                    ROUTE_OVERLAP_COST
+                } else {
+                    0
+                };
+                Some((next, cost + overlap))
+            })
+        },
+        |&index| {
+            let (x, y) = map.idx_xy(index);
+            x.abs_diff(exit_x).max(y.abs_diff(exit_y))
+        },
+        |&index| index == exit,
+    )
+    .map(|(path, _)| path)
 }
 
 /// Picks one random center from each of up to 16 distinct sectors of the asteroid field.
@@ -186,7 +271,8 @@ mod tests {
     fn graveyards_have_the_requested_clusters_and_a_reachable_exit() {
         let mut builder = GraveyardBuilder::new();
         let mut observed_sectors = HashSet::new();
-        for cluster_count in 0..=4 {
+        let mut asteroids_on_edges = [false; 3];
+        for cluster_count in 0..=*ASTEROID_CLUSTER_COUNT.end() {
             for seed in 0..32 {
                 builder.build(&mut StdRng::seed_from_u64(seed), cluster_count);
                 let mut map = builder.get_map();
@@ -202,17 +288,18 @@ mod tests {
                 let expected_centers = cluster_centers(
                     &mut StdRng::seed_from_u64(seed),
                     cluster_count,
-                    &(2..width - 2),
-                    &(2..height - 1),
+                    &(1..width - 1),
+                    &(1..height - 1),
                 );
                 assert_eq!(expected_centers.len(), cluster_count);
                 let mut selected_sectors = HashSet::new();
                 for (x, y) in expected_centers {
-                    // The 36 asteroid columns split evenly; the last row spans six tiles.
-                    let sector = ((x - 2) / 9, [7, 12, 17].partition_point(|&edge| y >= edge));
+                    let sector = (
+                        [10, 20, 29].partition_point(|&edge| x >= edge),
+                        [6, 12, 17].partition_point(|&edge| y >= edge),
+                    );
                     assert!(selected_sectors.insert(sector));
                     observed_sectors.insert(sector);
-                    assert_eq!(map.tiles[map.xy_idx(x, y)], MapTileType::Asteroids);
                 }
 
                 for (index, tile) in map.tiles.iter().enumerate() {
@@ -229,8 +316,9 @@ mod tests {
                         }
                         MapTileType::Asteroids => {
                             assert!(cluster_count > 0);
-                            assert!((2..map.width - 2).contains(&x));
-                            assert!((2..map.height - 1).contains(&y));
+                            asteroids_on_edges[0] |= x == 1;
+                            asteroids_on_edges[1] |= x == map.width - 2;
+                            asteroids_on_edges[2] |= y == 1;
                         }
                         MapTileType::Space | MapTileType::Wall => {}
                         other => panic!("unexpected graveyard terrain: {other:?}"),
@@ -240,14 +328,17 @@ mod tests {
                 assert!(bfs(
                     &(start.x, start.y),
                     |&(x, y)| {
-                        [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-                            .into_iter()
-                            .filter(|&(x, y)| {
-                                (0..width).contains(&x)
-                                    && (0..height).contains(&y)
-                                    && !map.blocked_tiles[map.xy_idx(x, y)]
-                            })
-                            .collect::<Vec<_>>()
+                        let mut neighbors = Vec::new();
+                        for next_y in (y - 1).max(0)..=(y + 1).min(height - 1) {
+                            for next_x in (x - 1).max(0)..=(x + 1).min(width - 1) {
+                                if (next_x, next_y) != (x, y)
+                                    && !map.blocked_tiles[map.xy_idx(next_x, next_y)]
+                                {
+                                    neighbors.push((next_x, next_y));
+                                }
+                            }
+                        }
+                        neighbors
                     },
                     |&tile| tile == exit,
                 )
@@ -263,5 +354,43 @@ mod tests {
             }
         }
         assert_eq!(observed_sectors.len(), 16);
+        assert_eq!(asteroids_on_edges, [true; 3]);
+    }
+
+    #[test]
+    fn blocked_exit_gets_two_routes_without_clearing_an_entire_asteroid_barrier() {
+        let mut builder = GraveyardBuilder::new();
+        let map = &mut builder.map;
+        let barrier_x = map.width as i32 / 2;
+        let top = map.height as i32 - 1;
+        let right = map.width as i32 - 1;
+        apply_room_to_map(map, &Rect::new(0, 0, right - 1, top - 1));
+        let barrier: Vec<_> = (1..top).map(|y| map.xy_idx(barrier_x, y)).collect();
+        for &index in &barrier {
+            map.tiles[index] = MapTileType::Asteroids;
+        }
+        let start = map.xy_idx(1, top / 2);
+        let exit = map.xy_idx(right - 1, top / 2);
+        map.tiles[exit] = MapTileType::Wormhole;
+        assert!(find_route(map, start, exit, None, &[]).is_none());
+
+        builder.ensure_exit_routes(start, exit);
+        let map = &mut builder.map;
+        let gaps: Vec<_> = barrier
+            .into_iter()
+            .filter(|&index| map.tiles[index] == MapTileType::Space)
+            .collect();
+        assert_eq!(gaps.len(), 2);
+        assert_eq!(map.tiles[exit], MapTileType::Wormhole);
+        let repaired = map.tiles.clone();
+        builder.ensure_exit_routes(start, exit);
+        assert_eq!(builder.map.tiles, repaired);
+
+        // Either gap is enough to get through the barrier on this map.
+        for gap in gaps {
+            builder.map.tiles[gap] = MapTileType::Asteroids;
+            assert!(find_route(&builder.map, start, exit, None, &[]).is_some());
+            builder.map.tiles[gap] = MapTileType::Space;
+        }
     }
 }

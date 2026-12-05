@@ -207,7 +207,7 @@ pub fn init_terminal(
     // Note that this system does not actually create the terminal resource,
     // that is done in the main app.
 
-    warn!("----- Initializing the terminal -----");
+    warn!("---------- Initializing the terminal ----------");
     info!("Terminal dimensions: {:?}", terminal.get_screen_dim());
 
     // Load the default tile sheet

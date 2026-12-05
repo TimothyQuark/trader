@@ -21,7 +21,7 @@ pub fn melee_combat_system(
     attack_q: Query<(Entity, &WantsToMelee, &ShipStats, &GameName)>,
     mut target_q: Query<(&ShipStats, Option<&mut SufferDamage>, &GameName), With<Ship>>,
 ) {
-    info!("----- Melee Combat running -----");
+    info!("---------- Melee Combat running ----------");
 
     // Note that because of how the systems are run, dead units can still attack.
     // This is kind of thematic, as if a ship shoots a gun, then the bullets will still travel

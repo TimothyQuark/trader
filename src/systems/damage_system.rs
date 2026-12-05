@@ -22,7 +22,7 @@ pub fn damage_system(
     mut next_state: ResMut<NextState<AppState>>,
     mut query: Query<(Entity, &mut ShipStats, &SufferDamage)>,
 ) {
-    info!("----- Damage System running! -----");
+    info!("---------- Damage System running! ----------");
 
     for (entity, mut ship_stats, suffer) in query.iter_mut() {
         ship_stats.curr_health -= suffer.sum_dmg() as i32;
@@ -63,7 +63,7 @@ pub fn delete_the_dead(
     // Other systems will check if this Option exists, and if it does, then the system skips them.
     // When a turn is done, this system will then despawn all dead entities
 
-    info!("----- Deleting the Dead! -----");
+    info!("---------- Deleting the Dead! ----------");
 
     let mut rng = StdRng::from_rng(&mut rand::rng());
 

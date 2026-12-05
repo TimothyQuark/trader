@@ -16,7 +16,7 @@ use crate::{
 
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
-    warn!("----- Player initialized -----");
+    warn!("---------- Player initialized ----------");
     let (chassis, stats, mut cargo) = catalog
         .get(INITIAL_PLAYER_CHASSIS)
         .expect("player chassis validated at startup")

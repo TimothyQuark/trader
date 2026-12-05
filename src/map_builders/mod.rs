@@ -84,7 +84,10 @@ pub fn build_new_map(
         _ => unreachable!("map generation requires NewGame or NextLevel"),
     };
 
-    info!("----- Building new map level at depth {} -----", new_depth);
+    info!(
+        "---------- Building new map level at depth {} ----------",
+        new_depth
+    );
 
     let kind = if new_depth == 1 {
         MapKind::EmptySpace
