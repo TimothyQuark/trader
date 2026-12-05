@@ -20,6 +20,15 @@ use crate::{
     AppState,
 };
 
+const MOVE_REPEAT_DELAY_SECS: f64 = 0.25; // Delay before repeat move active
+const MOVE_REPEAT_INTERVAL_SECS: f64 = 0.2; // Interval between repeat move actions
+
+/// Tracks which arrow is repeating and when the next move can be attempted.
+pub(crate) struct MovementRepeat {
+    key: KeyCode,
+    next_at: f64,
+}
+
 /// Outcome used to decide whether an input costs time or changes the active screen.
 #[derive(Debug, PartialEq)]
 enum PlayerAction {
@@ -33,7 +42,7 @@ enum PlayerAction {
 
 /// Handles keyboard input while the player can act and charges time for in-world actions.
 pub fn player_input(
-    mut last_time: Local<f64>, // Local variables are kept between System calls, Bevy is cool!
+    mut repeat: Local<Option<MovementRepeat>>,
     mut commands: Commands,
     time: Res<Time>,          // Bevy time
     game_time: Res<GameTime>, // Game time in turns
@@ -50,125 +59,72 @@ pub fn player_input(
         Query<&mut Position, (Without<Player>, With<Ship>)>,
     )>,
 ) {
-    // See https://bevy-cheatbook.github.io/input/keyboard.html
-
-    // TODO: Match statement using current game state, and then use either
-    // single key events, or text input for entire sentences (see https://bevy-cheatbook.github.io/input/char.html)
-    // TODO: Add fast travel (space + arrow key?). Maybe not directly inside input mod.
-
-    /* (Following is not entirely relevant anymore)
-    Once player input is detected and accepted, we switch to next state.
-    MonsterTurn is usually very fast and returns to AwaitingInput, which means
-    player_input system seems to be triggered multiple times in a single frame update.
-    That results in duplicate player inputs being detected (ex: Player moves 5 spaces when arrows
-    key only pressed once.). Hence, player_input has a built in delay, which returns
-    nothing if the time since last player_input run was too recent.
-
-    Tried to solve this by using system run criteria,
-    .add_system_set(SystemSet::on_update(AppState::AwaitingInput).with_run_criteria(FixedTimestep::step(0.5)).with_system(player_input))
-    , but Bevy does not seem to like triggering a system on both a state change and fixed time interval.
-    */
-
-    // As state transitions are so fast, it can cause to sort of hang when in this system. Hence a small time delay is added
-    // Delay only needs to be very small, 1ms.
-    let delay: f64 = 0.001;
-    let passed_time: f64 = time.elapsed_secs_f64() - *last_time;
-    // println!("Passed time: {passed_time}"); // Game will lag with print statement
-    if passed_time < delay {
-        // If time interval too short, exit function prematurely
-        return;
-    }
-
-    // Update old time, to use for next user input
-    // println!("Time passed: {}", passed_time);
-    *last_time = time.elapsed_secs_f64();
-
-    // No longer needed as IncrementTime skips player systems if WaitTime is not 0.
-    // Instead, panic if this is not true
     if set.p0().single().unwrap().2.turns > 0 {
         panic!("Player's WaitTime is not 0, but we are taking a player turn!");
     }
-    // // Player WaitingTime is not 0, so transition to IncrementTime
-    // if set.p0().single_mut().2.as_mut().turns > 0 {
-    //     // state.clear_schedule();
-    //     // state.overwrite_replace(AppState::IncrementTime).unwrap();
-    //     state.set(AppState::RunAI).unwrap();
-    //     return;
-    // }
 
-    // Game will lag with this print statement
-    // println!("Awaiting player input (Turn {})", game_time.tick);
+    let now = time.elapsed_secs_f64();
+    let fresh_move = movement_input(&keys, |key| keys.just_pressed(key));
+    let repeat_key = repeat.as_ref().map(|repeat| repeat.key);
+    let held_move = movement_input(&keys, |key| Some(key) == repeat_key && keys.pressed(key))
+        .or_else(|| movement_input(&keys, |key| keys.pressed(key)));
+    if held_move.map(|(key, _)| key) != repeat_key {
+        *repeat = held_move.map(|(key, _)| MovementRepeat {
+            key,
+            next_at: now + MOVE_REPEAT_DELAY_SECS,
+        });
+    }
 
-    // TODO: Add keypad controls as well (number pad)
-    // Check diagonal movements before normal movements. Alternatively, check if
-    // Shift or control are NOT pressed.
+    let mut movement = fresh_move;
     let mut moved = PlayerAction::NoAction;
-    if keys.just_pressed(KeyCode::ArrowRight) && keys.pressed(KeyCode::ShiftLeft) {
-        // println!("Right Shift pressed");
-        moved = try_move_player(1, 1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowRight) && keys.pressed(KeyCode::ControlLeft) {
-        // println!("Right Control pressed");
-        moved = try_move_player(1, -1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowLeft) && keys.pressed(KeyCode::ShiftLeft) {
-        // println!("Right key pressed");
-        moved = try_move_player(-1, 1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowLeft) && keys.pressed(KeyCode::ControlLeft) {
-        // println!("Right key pressed");
-        moved = try_move_player(-1, -1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowDown) {
-        // println!("Down key pressed");
-        moved = try_move_player(0, -1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowUp) {
-        // println!("Up key pressed");
-        moved = try_move_player(0, 1, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowLeft) {
-        // println!("Left key pressed");
-        moved = try_move_player(-1, 0, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::ArrowRight) {
-        // println!("Right key pressed");
-        moved = try_move_player(1, 0, &map, commands, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::Period) {
-        // println!("Pressed full stop");
-        moved = PlayerAction::WaitTurn;
-    } else if keys.just_pressed(KeyCode::KeyE) {
-        trace!("Trying to enter location!");
-        moved = try_enter_location(&map, &mut log, &game_time, &mut set);
-    } else if keys.just_pressed(KeyCode::KeyI) {
-        moved = PlayerAction::OpenInventoryMenu;
-    } else if keys.just_pressed(KeyCode::KeyG) {
-        let player_query = set.p0();
-        let (_, player_position, _, _) = player_query.single().unwrap();
-        if let Some((entity, _, stock)) = debris.iter().find(|(_, pos, _)| *pos == player_position)
-        {
-            if stock.stacks().is_empty() {
-                commands
-                    .entity(entity)
-                    .insert(crate::spawner::debris_appearance(true));
-            }
-            commands.spawn((
-                CargoDraft::pickup(entity, stock, &items),
-                DespawnOnExit(AppState::InventoryMenu),
-            ));
+    if movement.is_none() {
+        if keys.just_pressed(KeyCode::Period) {
+            moved = PlayerAction::WaitTurn;
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            trace!("Trying to enter location!");
+            moved = try_enter_location(&map, &mut log, &game_time, &mut set);
+        } else if keys.just_pressed(KeyCode::KeyI) {
             moved = PlayerAction::OpenInventoryMenu;
-        } else {
-            log.new_log(
-                "There's nothing to pick up here.".to_owned(),
-                game_time.tick,
-            );
+        } else if keys.just_pressed(KeyCode::KeyG) {
+            let player_query = set.p0();
+            let (_, player_position, _, _) = player_query.single().unwrap();
+            if let Some((entity, _, stock)) =
+                debris.iter().find(|(_, pos, _)| *pos == player_position)
+            {
+                if stock.stacks().is_empty() {
+                    commands
+                        .entity(entity)
+                        .insert(crate::spawner::debris_appearance(true));
+                }
+                commands.spawn((
+                    CargoDraft::pickup(entity, stock, &items),
+                    DespawnOnExit(AppState::InventoryMenu),
+                ));
+                moved = PlayerAction::OpenInventoryMenu;
+            } else {
+                log.new_log(
+                    "There's nothing to pick up here.".to_owned(),
+                    game_time.tick,
+                );
+            }
+        } else if repeat.as_ref().is_some_and(|repeat| now >= repeat.next_at) {
+            movement = held_move;
         }
     }
 
-    // Used for debugging, to figure out what a key is
-    // for ev in key_evr.iter() {
-    //     match ev.state {
-    //         ButtonState::Pressed => {
-    //             println!("Key press: {:?} ({})", ev.key_code, ev.scan_code);
-    //         }
-    //         ButtonState::Released => {
-    //             println!("Key release: {:?} ({})", ev.key_code, ev.scan_code);
-    //         }
-    //     }
-    // }
+    if let Some((key, (dx, dy))) = movement {
+        let delay = if fresh_move.is_some() {
+            MOVE_REPEAT_DELAY_SECS
+        } else {
+            MOVE_REPEAT_INTERVAL_SECS
+        };
+        *repeat = Some(MovementRepeat {
+            key,
+            // Schedule from this attempt so turns spent waiting cannot queue extra moves.
+            next_at: now + delay,
+        });
+        moved = try_move_player(dx, dy, &map, commands, &game_time, &mut set);
+    }
 
     match moved {
         PlayerAction::NoAction => {}
@@ -190,8 +146,10 @@ pub fn player_input(
     // Check what action player undertook
     if moved == PlayerAction::EnterWormhole {
         println!("Player entered wormhole on turn {}", game_time.tick);
+        *repeat = None;
         next_state.set(AppState::NextLevel);
     } else if moved == PlayerAction::OpenInventoryMenu {
+        *repeat = None;
         next_state.set(AppState::InventoryMenu);
     } else if moved != PlayerAction::NoAction {
         // Player took action, skip TransitionTime and instead go to RunAI
@@ -200,6 +158,33 @@ pub fn player_input(
     }
 
     // println!("No player input detected");
+}
+
+/// Resolves active arrow keys, giving modified diagonals precedence over cardinal moves.
+fn movement_input(
+    keys: &ButtonInput<KeyCode>,
+    active: impl Fn(KeyCode) -> bool,
+) -> Option<(KeyCode, (i32, i32))> {
+    let diagonal_y = if keys.pressed(KeyCode::ShiftLeft) {
+        1
+    } else if keys.pressed(KeyCode::ControlLeft) {
+        -1
+    } else {
+        0
+    };
+    [
+        (KeyCode::ArrowRight, (1, diagonal_y)),
+        (KeyCode::ArrowLeft, (-1, diagonal_y)),
+    ]
+    .into_iter()
+    .filter(|_| diagonal_y != 0)
+    .chain([
+        (KeyCode::ArrowDown, (0, -1)),
+        (KeyCode::ArrowUp, (0, 1)),
+        (KeyCode::ArrowLeft, (-1, 0)),
+        (KeyCode::ArrowRight, (1, 0)),
+    ])
+    .find(|&(key, _)| active(key))
 }
 
 /// Moves into an open tile, queues a melee attack against a ship, or rejects the move.

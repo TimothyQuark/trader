@@ -582,7 +582,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        components::{common::GameName, rendering::Renderable},
+        components::{common::GameName, rendering::Renderable, ships::ShipStats},
         item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
         spawner::spawn_debris,
@@ -673,6 +673,68 @@ mod tests {
             );
         app.update();
         app
+    }
+
+    #[test]
+    fn held_arrow_repeats_on_player_turns_until_released() {
+        let mut app = menu_app();
+        let world = app.world_mut();
+        let player = world
+            .query_filtered::<Entity, With<Player>>()
+            .single(world)
+            .unwrap();
+        world.get_mut::<ShipStats>(player).unwrap().speed = 1;
+        let mut map = Map::new(8, 1);
+        map.blocked_tiles.fill(false);
+        world.insert_resource(map);
+        world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            10,
+        )));
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowRight);
+
+        let player_x = |app: &App| app.world().get::<Position>(player).unwrap().x;
+        app.update();
+        assert_eq!(player_x(&app), 1);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+
+        for _ in 0..24 {
+            app.update();
+            assert_eq!(player_x(&app), 1);
+        }
+        app.update();
+        assert_eq!(player_x(&app), 2);
+
+        for _ in 0..9 {
+            app.update();
+            assert_eq!(player_x(&app), 2);
+        }
+        app.update();
+        assert_eq!(player_x(&app), 3);
+
+        for _ in 0..9 {
+            app.update();
+        }
+        tap(&mut app, KeyCode::KeyI);
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::InventoryMenu
+        );
+        assert_eq!(player_x(&app), 3);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ArrowRight);
+        tap(&mut app, KeyCode::Escape);
+        for _ in 0..25 {
+            app.update();
+            assert_eq!(player_x(&app), 3);
+        }
+        tap(&mut app, KeyCode::ArrowRight);
+        assert_eq!(player_x(&app), 4);
     }
 
     #[test]
