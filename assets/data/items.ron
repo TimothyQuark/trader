@@ -1,0 +1,36 @@
+(
+    items: [
+        (
+            id: "item_scrap",
+            singular_name: "Scrap",
+            plural_name: "Scrap",
+            glyph: '*',
+            unit_weight: 10,
+            base_credits: 10,
+        ),
+        (
+            id: "item_spices",
+            singular_name: "Spice",
+            plural_name: "Spices",
+            glyph: '~',
+            unit_weight: 1,
+            base_credits: 100,
+        ),
+        (
+            id: "item_plastics",
+            singular_name: "Plastic",
+            plural_name: "Plastics",
+            glyph: '=',
+            unit_weight: 5,
+            base_credits: 25,
+        ),
+        (
+            id: "item_repair_kit",
+            singular_name: "Repair Kit",
+            plural_name: "Repair Kits",
+            glyph: '+',
+            unit_weight: 25,
+            base_credits: 100,
+        ),
+    ],
+)

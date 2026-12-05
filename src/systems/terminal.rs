@@ -1,24 +1,26 @@
-use bevy::color::palettes::css;
-use bevy::prelude::*;
-use bevy::sprite::Anchor;
+//! Renders the map with a CP437 sprite grid and draws player stats and the game log.
+
+use bevy::{color::palettes::css, prelude::*, sprite::Anchor};
 
 use super::{
     map::{wall_glyph, Map, MapTileType},
     time::GameTime,
 };
-use crate::components::{
-    common::GameName,
-    rendering::{
-        BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable, RightSidebar,
-        RightSidebarLine, TerminalTile, TopSidebar,
+use crate::{
+    components::{
+        common::GameName,
+        inventory::Inventory,
+        map::Position,
+        rendering::{
+            BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable,
+            RightSidebar, RightSidebarLine, TerminalTile, TopSidebar,
+        },
+        ships::{Player, ShipStats},
     },
+    item_catalog::ItemCatalog,
+    resources::RunProgress,
+    text::{char_to_cp437, default_textstyle},
 };
-use crate::components::{
-    map::Position,
-    ships::{Player, ShipStats},
-};
-use crate::text::char_to_cp437;
-use crate::text::{default_textstyle, DefaultTextStyle};
 
 // Layer order for different entities. Tiles at the back, text at the front
 
@@ -33,16 +35,22 @@ pub struct GameLog {
 }
 
 impl GameLog {
+    /// Appends a player-facing message tagged with the current game tick.
     pub fn new_log(&mut self, entry: String, time: u64) {
         // Format turn number with 5 digits, padding with spaces on the left
         // TODO: Pretty useless because square.ttf is not uniformly sized...
         let s = format!("Turn {:>5}:  {entry}", time);
         self.entries.push(s);
     }
+
+    /// Make entries accessible for test assertions.
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> &[String] {
+        &self.entries
+    }
 }
 
-/// Terminal resource, contains all important information about the
-/// Game Window, such as screen dimensions, screen tile dimensions etc.
+/// Holds the terminal layout, tile layers, queued highlights, and sidebar text.
 #[derive(Resource)]
 pub struct Terminal {
     // TODO: Tile is currently a square, change to be a rectangle
@@ -114,7 +122,7 @@ impl Default for Terminal {
             right_sidebar_width,
 
             top_sidebar_text: "This is default text".to_string(),
-            bottom_sidebar_text: vec!["\n".to_string(); bottom_sidebar_height as usize],
+            bottom_sidebar_text: vec![String::new(); bottom_sidebar_height as usize],
             right_sidebar_text: vec![
                 "Right sidebar text (From Terminal)\n".to_string();
                 (terminal_height - bottom_sidebar_height - top_sidebar_height)
@@ -195,6 +203,7 @@ impl Terminal {
     }
 }
 
+/// Spawns the foreground and background sprite grids and the sidebar text entities.
 pub fn init_terminal(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -204,9 +213,8 @@ pub fn init_terminal(
     // Note that this system does not actually create the terminal resource,
     // that is done in the main app.
 
-    // println!("Initializing the terminal");
-
-    // println!("{}", terminal.get_screen_dim().0);
+    warn!("---------- Initializing the terminal ----------");
+    info!("Terminal dimensions: {:?}", terminal.get_screen_dim());
 
     // Load the default tile sheet
     // Load sprite sheet into a texture atlas
@@ -215,10 +223,7 @@ pub fn init_terminal(
         TextureAtlasLayout::from_grid(UVec2::new(20, 20), 16, 16, None, None);
     let texture_atlas_layout_handle = texture_atlas_layouts.add(texture_atlas_layout);
 
-    // Load the default font and text style, and add as a resource.
-    // Note that resources may not be accessible to startup systems.
-    let default_text_style = default_textstyle(assets);
-    commands.insert_resource(DefaultTextStyle(default_text_style.clone()));
+    let default_text_style = default_textstyle(&assets);
 
     // Spawn the Terminal Tile entities, which will be used to draw terminal contents
     // (terminal_tiles) to the screen
@@ -328,7 +333,7 @@ pub fn init_terminal(
     for line_idx in 0..terminal.bottom_sidebar_height as usize {
         let child_entity = commands
             .spawn((
-                Text2d::new("------------------------------------- Add log text here (Should not see this text)\n"),
+                Text2d::new("------------------------------------- Add log text here (Should not see this text)"),
                 default_text_style.clone(),
                 TextColor(Color::WHITE),
                 Transform {
@@ -400,7 +405,7 @@ pub fn init_terminal(
     }
 }
 
-/// System that renders the terminal every frame.
+/// Composites terrain, entities, and highlights in that order, then updates sprites and text.
 pub fn render_terminal(
     // mut commands: Commands,
     map: Res<Map>,
@@ -438,7 +443,7 @@ pub fn render_terminal(
 
     // Update the contents of the tile layers (foreground_tiles and background_tiles) stored in the Terminal
     // that are used to render the map. By default, the map renders background to black
-    for (map_idx, map_tile) in map.tiles.clone().into_iter().enumerate() {
+    for (map_idx, &map_tile) in map.tiles.iter().enumerate() {
         // let (map_x_idx, map_y_idx) = map.idx_xy(map_idx as u32);
 
         // Shift map_y_idx up so it is not covered by the game log. Nothing need to
@@ -463,7 +468,7 @@ pub fn render_terminal(
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(' ');
                     terminal.foreground_tiles[terminal_idx].1 = Some(Color::WHITE);
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Wall => {
                     terminal.foreground_tiles[terminal_idx].0 =
@@ -482,31 +487,31 @@ pub fn render_terminal(
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('O');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::SEA_GREEN.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Moon => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('o');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Wormhole => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('!');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::FUCHSIA.into());
+                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('Ω');
+                    terminal.foreground_tiles[terminal_idx].1 = Some(css::PURPLE.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
                     terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
                 }
-                MapTileType::Star => {
+                MapTileType::Star(_) => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('$');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::YELLOW.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
-                MapTileType::Asteroid => {
+                MapTileType::Asteroids => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
+                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
             }
         }
@@ -529,14 +534,10 @@ pub fn render_terminal(
         // Update foreground tiles. Overwrites what the map rendered
         terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(renderable.glyph);
         terminal.foreground_tiles[terminal_idx].1 = Some(renderable.fg);
-        // If the Renderable has a background color, set bg color to it and glyph to 219 (full square)
-        // Otherwise make background transparent (set to empty space)
+        // A foreground-only glyph lets the tile background show through.
         if let Some(bg) = renderable.bg {
             terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
             terminal.background_tiles[terminal_idx].1 = Some(bg);
-        } else {
-            terminal.background_tiles[terminal_idx].0 = char_to_cp437(' ');
-            terminal.background_tiles[terminal_idx].1 = None;
         }
     }
 
@@ -577,21 +578,25 @@ pub fn render_terminal(
     }
 }
 
-/// System that updates contents of sidebars by updating text inside the Terminal resource
-/// using data from other game resources
+/// Formats run progress, ship stats, and recent log entries into sidebar text.
 pub fn update_sidebars(
     mut terminal: ResMut<Terminal>,
     time: Res<GameTime>,
     mut log: ResMut<GameLog>,
-    query: Query<(&ShipStats, &GameName), With<Player>>,
+    progress: Res<RunProgress>,
+    items: Res<ItemCatalog>,
+    query: Query<(&ShipStats, &GameName, &Inventory), With<Player>>,
 ) {
     // Player info
-    let Ok((ship_stats, name)) = query.single() else {
+    let Ok((ship_stats, name, cargo)) = query.single() else {
         panic!("Found more than one player???");
     };
 
     // Update top sidebar
-    terminal.top_sidebar_text = String::from(format!("Turn: {}", time.tick));
+    terminal.top_sidebar_text = format!(
+        "Turn: {:<6} Depth: {:<4}      Credits: ☼{}",
+        time.tick, progress.depth, cargo.credits,
+    );
 
     // Update right sidebar
     for (idx, line) in &mut terminal.right_sidebar_text.iter_mut().enumerate() {
@@ -608,13 +613,14 @@ pub fn update_sidebars(
             4 => line.push_str(&format!("Flying Speed: {}\n", ship_stats.speed)),
             5 => line.push_str(&format!(
                 "Storage: {}/{}\n",
-                ship_stats.storage, ship_stats.storage
-            )), // TODO: Show this as a fraction (ex 45/245)
+                cargo.used_weight(&items),
+                cargo.capacity
+            )),
             6 => *line += "\n",
             7 => line.push_str(&format!("Armor: {}\n", ship_stats.armor)),
             8 => line.push_str(&format!(
                 "Shields: {}/{}\n",
-                ship_stats.curr_shields, ship_stats.curr_shields
+                ship_stats.curr_shields, ship_stats.max_shields
             )), // TODO: Show as fraction
             9 => line.push_str(&format!("Gatling Firerate: {}\n", ship_stats.melee_speed)),
             10 => line.push_str(&format!("Gatling Damage: {}\n", ship_stats.melee_dmg)),
@@ -641,6 +647,138 @@ pub fn update_sidebars(
         if idx >= terminal.bottom_sidebar_height as usize {
             break 'outer;
         }
-        terminal.bottom_sidebar_text[idx] = s.to_string() + "\n";
+        terminal.bottom_sidebar_text[idx] = s.to_string();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+        ship_chassis::test_catalog,
+        systems::player::init_player,
+    };
+
+    #[test]
+    fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
+        let mut map = Map::new(5, 1);
+        map.tiles.copy_from_slice(&[
+            MapTileType::Star(5800),
+            MapTileType::Space,
+            MapTileType::Asteroids,
+            MapTileType::Planet,
+            MapTileType::Wormhole,
+        ]);
+        map.bake_starlight();
+        let starlight = map.starlight_color(1);
+        assert_ne!(starlight, Color::BLACK);
+
+        let terminal = Terminal::default();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let lit_idx = terminal.xy_idx(x, y);
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(terminal)
+            .add_systems(Update, render_terminal);
+        let world = app.world_mut();
+        world.spawn((Text2d::default(), TopSidebar));
+        let lit_tile = world
+            .spawn((
+                Sprite::default(),
+                TerminalTile { idx: lit_idx },
+                BackgroundTile,
+            ))
+            .id();
+        let unlit_tile = world
+            .spawn((
+                Sprite::default(),
+                TerminalTile { idx: lit_idx + 3 },
+                BackgroundTile,
+            ))
+            .id();
+        let ship = world
+            .spawn((
+                Renderable {
+                    glyph: '@',
+                    fg: Color::WHITE,
+                    bg: None,
+                    render_order: 0,
+                },
+                Position { x: 1, y: 0 },
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            starlight
+        );
+        assert_eq!(
+            app.world().get::<Sprite>(unlit_tile).unwrap().color,
+            Color::BLACK
+        );
+        let terminal = app.world().resource::<Terminal>();
+        let map = app.world().resource::<Map>();
+        for (map_idx, terminal_idx, glyph, foreground) in [
+            (0, lit_idx - 1, '$', css::YELLOW),
+            (2, lit_idx + 1, 'A', css::SILVER),
+            (3, lit_idx + 2, 'O', css::SEA_GREEN),
+        ] {
+            let background = map.starlight_color(map_idx);
+            assert_ne!(background, Color::BLACK);
+            assert_eq!(
+                terminal.background_tiles[terminal_idx],
+                (char_to_cp437('█'), Some(background))
+            );
+            assert_eq!(
+                terminal.foreground_tiles[terminal_idx],
+                (char_to_cp437(glyph), Some(foreground.into()))
+            );
+        }
+
+        let world = app.world_mut();
+        world.get_mut::<Renderable>(ship).unwrap().bg = Some(css::BLUE.into());
+        world
+            .resource_mut::<Terminal>()
+            .highlight_tiles(&[(lit_idx, css::PINK.into())]);
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            css::PINK.into()
+        );
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            css::BLUE.into()
+        );
+    }
+
+    #[test]
+    fn sidebar_shows_current_real_cargo_and_hold_capacity() {
+        let mut app = App::new();
+        app.init_resource::<Terminal>()
+            .init_resource::<GameLog>()
+            .init_resource::<RunProgress>()
+            .insert_resource(test_catalog(1000))
+            .insert_resource(test_item_catalog())
+            .insert_resource(GameTime { tick: 0 })
+            .add_systems(Startup, init_player)
+            .add_systems(Update, update_sidebars);
+        app.update();
+
+        let world = app.world_mut();
+        let mut cargo = world
+            .query_filtered::<&mut Inventory, With<Player>>()
+            .single_mut(world)
+            .unwrap();
+        *cargo = Inventory::with_capacity(200);
+        cargo.add("item_scrap", 3);
+        cargo.add_hidden(REPAIR_KIT_ID, 1);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Terminal>().right_sidebar_text[5].trim(),
+            "Storage: 30/200"
+        );
     }
 }

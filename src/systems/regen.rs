@@ -1,5 +1,8 @@
+//! Advances health regeneration timers and reports player healing in the game log.
+
 use bevy::prelude::*;
 
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
         ships::{Player, ShipStats},
@@ -8,11 +11,7 @@ use crate::{
     AppState,
 };
 
-use super::{terminal::GameLog, time::GameTime};
-
-/// System which queries all Entities with HealthRegen, and regenerates their health if the timer
-/// has reached zero. /
-/// Once completed, transition to next state
+/// Heals damaged ships whose health timer has elapsed, then advances to the next tick.
 pub fn regen_health(
     mut query: Query<(&mut HealthTimer, Option<&mut ShipStats>, Option<&Player>)>,
     mut next_state: ResMut<NextState<AppState>>,

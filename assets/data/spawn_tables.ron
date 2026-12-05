@@ -1,0 +1,55 @@
+(
+    ships: [
+        (
+            id: "small_pirate",
+            name: "Small Pirate",
+            glyph: 'p',
+            fg: "#FF0000",
+            chassis: "chassis_pirate_small",
+            cargo_rolls: [
+                (item: "item_spices", chance: 0.40, min_quantity: 1, max_quantity: 3),
+                (item: "item_plastics", chance: 0.25, min_quantity: 1, max_quantity: 2),
+            ],
+        ),
+        (
+            id: "big_pirate",
+            name: "Big Pirate",
+            glyph: 'P',
+            fg: "#FF0000",
+            chassis: "chassis_pirate_big",
+            visible_stacks: [],
+            hidden_stacks: [(item: "item_repair_kit", quantity: 1)],
+            cargo_rolls: [],
+        ),
+        (
+            id: "rare_pirate", // Looks like a Big Pirate but drops better loot
+            name: "Big Pirate",
+            glyph: 'P',
+            fg: "#FF0000",
+            chassis: "chassis_pirate_big",
+            visible_stacks: [],
+            hidden_stacks: [(item: "item_repair_kit", quantity: 2)],
+            cargo_rolls: [
+                (item: "item_spices", chance: 0.40, min_quantity: 2, max_quantity: 5),
+                (item: "item_plastics", chance: 0.25, min_quantity: 2, max_quantity: 5),
+            ],
+        ),
+    ],
+    tables: [
+        (
+            id: "empty_space",
+            // Roll min..=max, then add offset and per_depth for each level beyond the first.
+            // max_rolls caps that adjusted result.
+            attempts: (min: 1, max: 9, offset: -3, per_depth: 1, max_rolls: 10),
+            entries: [
+                // Preserve the effective odds of the old roller. Its two boundary rolls
+                // yielded nothing, and its weight-1 debris entry could never be selected.
+                (target: Ship("small_pirate"), weight: 9),
+                (target: Ship("big_pirate"), weight: 2, weight_per_depth: 1),
+                (target: Ship("rare_pirate"), weight: 2, weight_per_depth: 1),
+                (target: Debris, weight: 0),
+                (target: Nothing, weight: 2),
+            ],
+        ),
+    ],
+)

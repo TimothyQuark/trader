@@ -1,36 +1,33 @@
+//! Loads the game's UI font and maps characters to indices in the CP437 sprite atlas.
+
 use bevy::prelude::*;
 
-// This module contains useful boilerplate code and structs for the text in DWorld
+/// Default font file path - change this to switch fonts
+/// Options: "square.ttf" or "Ac437_IBM_VGA_8x16.ttf"
+pub const FONT_PATH: &str = "Ac437_IBM_BIOS.ttf";
+pub const FONT_SIZE: f32 = 14.0;
 
-/// Default Font used by Dworld
 // pub struct DefaultFont(pub Handle<Font>);
 
-/// Default TextStyle used by DWorld
-#[derive(Resource)]
-pub struct DefaultTextStyle(pub TextFont);
-
-/// Loads the default font in DWorld, and returns the default text style
-pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
-    let font = assets.load("square.ttf");
+/// Returns the default font and size for game text.
+pub fn default_textstyle(assets: &AssetServer) -> TextFont {
+    let font = assets.load(FONT_PATH);
     TextFont {
-        font,
+        font: font.into(),
         // Font size is not in pixels, or there is padding between sections. Hence, smaller than TILESIZE, this was fitted manually
-        font_size: 18.1,
+        font_size: FontSize::Px(FONT_SIZE),
         ..Default::default()
     }
 }
 
+/// Returns the atlas index for a glyph. Panics if the atlas has no matching glyph.
 pub fn char_to_cp437(glyph: char) -> usize {
-    // match glyph {
-    //     '@' => 64,
-    //     '!' => 33,
-    //     '¡' => 173,
-    //     'o' => 111,
-    //     'g' => 103,
-    //     _ => panic!("Spriteindex not defined for this char: {}", glyph),
-    // }
+    cp437_index(glyph).unwrap_or_else(|| panic!("Spriteindex not defined for this char: {glyph}"))
+}
 
-    match glyph {
+/// Looks up a glyph's atlas index, returning `None` for unsupported characters.
+pub fn cp437_index(glyph: char) -> Option<usize> {
+    Some(match glyph {
         '☺' => 1,
         '☻' => 2,
         '♥' => 3,
@@ -301,10 +298,11 @@ pub fn char_to_cp437(glyph: char) -> usize {
         '²' => 253,
         '■' => 254,
 
-        _ => panic!("Spriteindex not defined for this char: {}", glyph),
-    }
+        _ => return None,
+    })
 }
 
+/// Converts an atlas index back to a character. Panics if the index has no mapping.
 #[allow(dead_code)]
 pub fn to_char(c: u8) -> char {
     match c {

@@ -1,3 +1,5 @@
+//! Entity positions, movement blockers, and neighboring-tile queries.
+
 use bevy::prelude::*;
 
 use crate::systems::map::{Map, MapTileType};

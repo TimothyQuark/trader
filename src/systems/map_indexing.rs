@@ -1,7 +1,9 @@
+//! Rebuilds the tile-to-entity index and movement blockers from entity positions.
+
 use bevy::prelude::*;
 
+use super::map::Map;
 use crate::components::map::{BlockTile, Position};
-use crate::systems::map::Map;
 
 /// System which updates important aspects of the map every frame,
 /// such as which tiles are blocked, which contain Entities etc.

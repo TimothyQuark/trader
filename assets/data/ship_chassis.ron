@@ -1,0 +1,56 @@
+(
+    chassis: [
+        (
+            id: "chassis_init_player",
+            cargo_capacity: 1000,
+            stats: (
+                starting_fuel: 100,
+                speed: 2, // Turns between moves; lower is faster.
+                max_health: 10,
+                health_regen: 10,
+                armor: 0,
+                max_shields: 5,
+                shield_regen: 1,
+                melee_speed: 2,
+                melee_dmg: 4,
+                ranged_speed: 5,
+                ranged_dmg: 1,
+            ),
+        ),
+        (
+            id: "chassis_pirate_small",
+            cargo_capacity: 50,
+            stats: (
+                starting_fuel: 100,
+                speed: 2,
+                max_health: 3,
+                health_regen: 0,
+                armor: 2,
+                max_shields: 4,
+                shield_regen: 0,
+                melee_speed: 4,
+                melee_dmg: 1,
+                ranged_speed: 20,
+                ranged_dmg: 1,
+            ),
+        ),
+        (
+            // Currently the same stats as the small pirate, but independently tunable.
+            id: "chassis_pirate_big",
+            cargo_capacity: 50,
+            stats: (
+                starting_fuel: 100,
+                speed: 2,
+                max_health: 3,
+                health_regen: 0,
+                armor: 2,
+                max_shields: 4,
+                shield_regen: 0,
+                melee_speed: 4,
+                melee_dmg: 1,
+                ranged_speed: 20,
+                ranged_dmg: 1,
+            ),
+        ),
+    ],
+)

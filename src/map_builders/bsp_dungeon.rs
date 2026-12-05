@@ -1,3 +1,5 @@
+// Inactive prototype for generating rooms and corridors by partitioning the map.
+
 // use bevy::prelude::*;
 
 // use rand::rngs::SmallRng;

@@ -1,6 +1,11 @@
-use bevy::color::palettes::css;
-use bevy::prelude::*;
+//! Highlights the map tile under the cursor and lets clicks cycle through its occupants and terrain.
 
+use bevy::{color::palettes::css, prelude::*};
+
+use super::{
+    map::{Map, MapTileType},
+    terminal::{Terminal, TEXT_LAYER},
+};
 use crate::{
     components::{
         common::GameName,
@@ -8,19 +13,17 @@ use crate::{
         rendering::{MainCamera, MouseTooltip, Renderable},
         ships::{Player, ShipStats},
     },
+    text::default_textstyle,
     utilities::convert_cursor_to_world_coords,
     AppState,
-};
-
-use super::{
-    map::{Map, MapTileType},
-    terminal::{Terminal, TEXT_LAYER},
 };
 
 /// Map Tooltip should only run if AppState is not in another game menu
 pub fn run_map_tooltip(state: Res<State<AppState>>) -> bool {
     match state.get() {
-        AppState::MainMenu | AppState::InventoryMenu | AppState::LoadGame => false,
+        AppState::MainMenu | AppState::InventoryMenu | AppState::DropCargo | AppState::LoadGame => {
+            false
+        }
         AppState::NewGame
         | AppState::NextLevel
         | AppState::AwaitingInput
@@ -54,13 +57,13 @@ pub fn map_tooltip(
     }
 
     if let Some(position) = window.cursor_position() {
-        // println!("Cursor at position x:{} y:{}", position.x, position.y);
+        trace!("Cursor at position x:{} y:{}", position.x, position.y);
         let pix_x = position.x / terminal.tile_size as f32;
         let pix_y = position.y / terminal.tile_size as f32;
         let mouse_term_x = pix_x.floor() as u32;
         // Invert Y because cursor_position has Y=0 at top, but terminal tiles are indexed from bottom
         let mouse_term_y = (terminal.terminal_height - 1) - (pix_y.floor() as u32);
-        // println!("Cursor at position x:{} y:{}", term_x, term_y);
+        trace!("Cursor at position x:{} y:{}", pix_x, pix_y);
 
         // Iterate through all map tiles, and check if mouse is hovering over a tile
         let mouse_coords = convert_cursor_to_world_coords(window, &c_query).unwrap();
@@ -81,16 +84,22 @@ pub fn map_tooltip(
 
                 // Mouse is over a map tile, highlight and check if there are entities there
                 if (mouse_term_x == term_x_idx) & (mouse_term_y == term_y_idx) {
-                    // println!(
-                    //     "Found a match! x:{} y:{} is a {:?} tile",
-                    //     term_x_idx, term_y_idx, tile
-                    // );
-                    // println!("Entities found here: {:?}", entities);
+                    trace!(
+                        "Found a match! x:{} y:{} is a {:?} tile",
+                        term_x_idx,
+                        term_y_idx,
+                        tile
+                    );
+                    trace!("Entities found here: {:?}", entities);
                     terminal.highlight_tiles(&[(terminal_idx, css::PINK.into())]);
 
                     // Entities found, check for mouse click, used to decide which entity to show
                     if entities.len() > 0 {
-                        // println!("current_ent: {}, entities.len: {}", *current_ent, entities.len());
+                        trace!(
+                            "current_ent: {}, entities.len: {}",
+                            *current_ent,
+                            entities.len()
+                        );
 
                         if buttons.just_pressed(MouseButton::Left) {
                             *current_ent += 1;
@@ -133,13 +142,16 @@ pub fn map_tooltip(
                         *current_ent = 0;
                         show_tiletype(&mut commands, &assets, tile, mouse_coords);
                     }
-
-                    // map.tiles[map_idx] = MapTileType::Placeholder;
                 }
-                // println!("map_idx: {}, map_x_idx: {}, map_y_idx: {}", map_idx, map_x_idx, map_y_idx);
-                // println!("term_x_idx: {}, term_y_idx: {}", term_x_idx, term_y_idx);
+                trace!(
+                    "map_idx: {}, map_x_idx: {}, map_y_idx: {}",
+                    map_idx,
+                    map_x_idx,
+                    map_y_idx
+                );
+                trace!("term_x_idx: {}, term_y_idx: {}", term_x_idx, term_y_idx);
             } else {
-                // println!("Not inside map");
+                trace!("Cursor not inside map");
             }
         }
     } else {
@@ -148,10 +160,11 @@ pub fn map_tooltip(
     }
 }
 
+/// Displays an occupant's name and any available ship stats beside the cursor.
 fn show_entity_info(
     entity: Entity,
     commands: &mut Commands,
-    assets: &Res<AssetServer>,
+    assets: &AssetServer,
     query: &Query<(&Position, Option<&ShipStats>, &GameName, Option<&Player>), With<Renderable>>,
     world_coords: Vec2,
     multi_entities: bool, // If more than 1 entity, add extra info line
@@ -182,43 +195,17 @@ fn show_entity_info(
         lines.push("(Player)".to_string());
     }
 
-    if (multi_entities) {
+    if multi_entities {
         lines.push("(Click for more Info)".to_string());
     }
 
-    let tooltip_text = lines.join("\n");
-
-    // Shift the tooltip so it isn't directly over the entity
-    let x = world_coords.x + 10.0;
-    let y = world_coords.y + 10.0;
-
-    // Load font
-    let font = assets.load("square.ttf");
-
-    // Spawn Mousetooltip entity
-    commands
-        .spawn((
-            Text2d::new(tooltip_text),
-            TextFont {
-                font,
-                font_size: 18.0,
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Transform {
-                translation: Vec3::new(x, y, TEXT_LAYER),
-                scale: Vec3::ONE,
-                ..Default::default()
-            },
-            bevy::sprite::Anchor::CENTER_LEFT,
-        ))
-        .insert(MouseTooltip)
-        .insert(Name::new("MouseTooltip"));
+    spawn_tooltip(commands, assets, lines.join("\n"), world_coords);
 }
 
+/// Labels terrain beside the cursor, omitting plain space and walls.
 fn show_tiletype(
     commands: &mut Commands,
-    assets: &Res<AssetServer>,
+    assets: &AssetServer,
     tile: MapTileType,
     world_coords: Vec2,
 ) {
@@ -230,35 +217,31 @@ fn show_tiletype(
         MapTileType::Space => return,
         MapTileType::Wormhole => "Wormhole",
         MapTileType::Planet => "Planet",
-        MapTileType::Star => "Star",
+        MapTileType::Star(_) => "Star",
         MapTileType::Moon => "Moon",
-        MapTileType::Asteroid => "Asteroid",
+        MapTileType::Asteroids => "Asteroids", // Plural!
     };
 
-    // Shift the tooltip so it isn't directly over the entity
+    spawn_tooltip(commands, assets, text, world_coords);
+}
+
+/// Draws a tooltip with the default text style, offset beside the cursor.
+fn spawn_tooltip(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    text: impl Into<String>,
+    world_coords: Vec2,
+) {
     let x = world_coords.x + 10.0;
     let y = world_coords.y + 10.0;
 
-    // Load font
-    let font = assets.load("square.ttf");
-
-    // Spawn Mousetooltip entity
-    commands
-        .spawn((
-            Text2d::new(text),
-            TextFont {
-                font,
-                font_size: 18.0,
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Transform {
-                translation: Vec3::new(x, y, TEXT_LAYER),
-                scale: Vec3::ONE,
-                ..Default::default()
-            },
-            bevy::sprite::Anchor::CENTER_LEFT,
-        ))
-        .insert(MouseTooltip)
-        .insert(Name::new("MouseTooltip"));
+    commands.spawn((
+        Text2d::new(text),
+        default_textstyle(assets),
+        TextColor(Color::WHITE),
+        Transform::from_xyz(x, y, TEXT_LAYER),
+        bevy::sprite::Anchor::CENTER_LEFT,
+        MouseTooltip,
+        Name::new("MouseTooltip"),
+    ));
 }

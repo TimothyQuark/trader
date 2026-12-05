@@ -1,5 +1,8 @@
+//! Resolves queued melee attacks and records damage for the next turn phase.
+
 use bevy::prelude::*;
 
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
         combat::{SufferDamage, WantsToMelee},
@@ -9,11 +12,7 @@ use crate::{
     AppState,
 };
 
-use super::{terminal::GameLog, time::GameTime};
-
-// TODO: Add With statements to ensure safety of Queries
-/// System responsible for melee combat (i.e. gatling gun fire which only reaches 1 square)\
-/// Once finished, transitions to next AppState
+/// Applies armor to queued attacks, clears attack intents, and advances to damage processing.
 pub fn melee_combat_system(
     mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,
@@ -22,7 +21,7 @@ pub fn melee_combat_system(
     attack_q: Query<(Entity, &WantsToMelee, &ShipStats, &GameName)>,
     mut target_q: Query<(&ShipStats, Option<&mut SufferDamage>, &GameName), With<Ship>>,
 ) {
-    // println!("Melee Combat running");
+    info!("---------- Melee Combat running ----------");
 
     // Note that because of how the systems are run, dead units can still attack.
     // This is kind of thematic, as if a ship shoots a gun, then the bullets will still travel
@@ -33,36 +32,41 @@ pub fn melee_combat_system(
         // health of entities is modified in later systems
         if ship_stats.curr_health > 0 {
             // Get target entity's stats
-            // println!(
-            //     "Entity {} wants to attack target {} for {} melee damage (pre mitigation)",
-            //     entity.index(),
-            //     wants_melee.target.index(),
-            //     ship_stats.melee_dmg
-            // );
+
             // You can only get components that are in the Query
             let (t_status, _, t_name) = target_q.get(wants_melee.target).unwrap();
 
             let damage = i32::max(0, ship_stats.melee_dmg as i32 - t_status.armor as i32);
             let t_name_clone = t_name.name.clone();
-            // Drop the immutable borrow by moving out of the scope
-            drop((t_status, t_name)); // TODO: I really don't like this, there has to be a more Rusty way to solve this mutability problem with target_q
+
+            info!(
+                "Entity {} ({}) wants to attack target {} ({}) for {} melee damage (pre mitigation)",
+                a_name.name,
+                entity.index(),
+                t_name_clone,
+                wants_melee.target.index(),
+                ship_stats.melee_dmg
+            );
 
             if damage == 0 {
-                // println!(
-                //     "Entity {} is unable to hurt entity {} (post mitigation)",
-                //     entity.index(),
-                //     wants_melee.target.index()
-                // );
+                info!(
+                    "Entity {} ({}) is unable to hurt entity {} ({}) (post mitigation)",
+                    a_name.name,
+                    entity.index(),
+                    t_name_clone,
+                    wants_melee.target.index()
+                );
                 let s = format!("The {} is unable to damage {}", a_name.name, t_name_clone);
                 log.new_log(s, time.tick);
             } else {
-                // TODO: Print to game console, not terminal
-                // println!(
-                //     "Entity {} will hurt entity {} for {} melee damage (post mitigation)",
-                //     entity.index(),
-                //     wants_melee.target.index(),
-                //     damage
-                // );
+                info!(
+                    "Entity {} ({}) will hurt entity {} ({}) for {} melee damage (post mitigation)",
+                    a_name.name,
+                    entity.index(),
+                    t_name_clone,
+                    wants_melee.target.index(),
+                    damage
+                );
                 SufferDamage::new_damage(
                     &mut commands,
                     &mut target_q,
@@ -75,6 +79,18 @@ pub fn melee_combat_system(
                 );
                 log.new_log(s, time.tick);
             }
+        } else {
+            // Curious if this is ever reached in the game
+
+            let (_, _, t_name) = target_q.get(wants_melee.target).unwrap();
+
+            warn!(
+                "Entity {} ({}) wants to attack {} ({}) but has no health",
+                a_name.name,
+                entity.index(),
+                t_name.name,
+                wants_melee.target.index()
+            );
         }
 
         // Entity no longer wants to melee

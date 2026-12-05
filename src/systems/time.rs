@@ -1,3 +1,5 @@
+//! Advances the simulation clock and decides who can act next.
+
 use bevy::prelude::*;
 
 use crate::{
@@ -5,14 +7,13 @@ use crate::{
     AppState,
 };
 
-/// Resource that holds the game time. Time resource is used by Bevy
+/// The current simulation tick, independent of elapsed real time.
 #[derive(Resource)]
 pub struct GameTime {
     pub tick: u64,
 }
 
-/// System that ticks down WaitingTime for all entities. If Player has WaitingTime = 0, then change
-/// game state to AwaitingInput
+/// Counts down action delays and returns control to the player when their ship is ready.
 pub fn increment_time(
     mut query: Query<(&mut WaitTimer, Option<&Player>)>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -20,7 +21,7 @@ pub fn increment_time(
 ) {
     // Increment game time
     time.tick += 1;
-    // println!("------- GameTime: {} -------", time.tick);
+    warn!("----------- GameTime: {} ----------", time.tick);
 
     // println!("Increment Time running");
 
@@ -40,15 +41,15 @@ pub fn increment_time(
         if let Some(_) = t.1 {
             if t.0.turns == 0 {
                 // Player can take action, transition to AwaitingInput state
-                // println!("Player can take an action this turn");
+                trace!("Player can take an action this turn");
                 next_state.set(AppState::AwaitingInput);
-                // println!("Player AwaitingInput on turn {}", time.tick);
+                trace!("Player AwaitingInput on turn {}", time.tick);
             } else {
                 // Player cannot take action, transition to next game state, RunAI
-                // println!(
-                //     "Player does not take action, remaining WaitingTime: {}",
-                //     t.0.turns
-                // );
+                trace!(
+                    "Player does not take action, remaining WaitingTime: {}",
+                    t.0.turns
+                );
                 next_state.set(AppState::RunAI);
             }
         }

@@ -1,3 +1,5 @@
+//! Inactive debugging snippets for inspecting ECS resources and game state.
+
 // use bevy::ecs::archetype::Archetypes;
 // use bevy::ecs::component::Components;
 // use bevy::reflect::TypeRegistration;

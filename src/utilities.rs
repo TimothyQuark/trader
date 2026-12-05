@@ -1,10 +1,11 @@
-use crate::AppState;
+//! Screen-to-world coordinate conversion for mouse interactions.
+
 use bevy::prelude::*;
 
 use crate::components::rendering::MainCamera;
 
-// General functions that are used throughout the project
-
+/// Projects the window cursor through the main camera into 2D world coordinates.
+/// Returns `None` when the cursor is outside the window.
 pub fn convert_cursor_to_world_coords(
     wnd: Single<&mut Window>,
     q_camera: &Query<(&Camera, &GlobalTransform), With<MainCamera>>,
@@ -36,10 +37,4 @@ pub fn convert_cursor_to_world_coords(
         // Cursor is not inside the window
         None
     }
-}
-
-/// Utility function that runs after Startup to start the game
-pub fn new_game(mut next_state: ResMut<NextState<AppState>>) {
-    println!("Starting a new game!");
-    next_state.set(AppState::NextLevel);
 }

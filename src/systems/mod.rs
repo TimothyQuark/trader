@@ -1,3 +1,5 @@
+//! Bevy systems for gameplay turns, input, menus, and rendering.
+
 pub mod terminal;
 
 pub mod map;
@@ -14,8 +16,6 @@ pub mod map_indexing;
 
 pub mod time;
 
-pub mod debugging;
-
 pub mod pirate_ai;
 
 pub mod melee;
@@ -27,3 +27,8 @@ pub mod hover_tooltip;
 pub mod regen;
 
 pub mod inventory;
+
+pub mod main_menu;
+
+#[cfg(test)]
+pub(crate) mod test_support;

@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+//! Game entry point: loads startup data and registers the Bevy systems for menus and turns.
+
 /*
 By default, Rust will spawn a console for Windows applications. This conditional config will check if
 the game was compiled in release mode, and if yes, will suppress the console. Otherwise,
-we can still use the console window for debugging in dev and test mode. In the future,
-a logger should be used to check errors users experience.
+we can still use the console window for debugging in dev and test mode. File logs are
+available in both builds.
 More info:
 https://doc.rust-lang.org/reference/conditional-compilation.html
 https://github.com/rust-lang/rust/issues/67159
@@ -14,49 +16,61 @@ https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-u
 
 // use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
-// use bevy::log::LogPlugin;
-use bevy::prelude::*;
+use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
 // use bevy_inspector_egui::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
-mod map_builders;
-use map_builders::build_new_map;
-
-pub mod components;
-
-mod systems;
-use systems::{
-    camera::init_camera,
-    damage_system::{damage_system, delete_the_dead},
-    hover_tooltip::{map_tooltip, run_map_tooltip},
-    // debugging::debug_states,
-    input::player_input,
-    inventory::inventory_menu,
-    map::init_map,
-    map_indexing::map_indexing,
-    melee::melee_combat_system,
-    pirate_ai::pirate_ai,
-    player::init_player,
-    regen::regen_health,
-    terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
-    time::{increment_time, GameTime},
+use crate::{
+    item_catalog::{ItemCatalog, ITEMS_PATH},
+    map_builders::{build_new_map, configure_map_override},
+    resources::RunProgress,
+    ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
+    spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
+    systems::{
+        camera::init_camera,
+        damage_system::{damage_system, delete_the_dead},
+        hover_tooltip::{map_tooltip, run_map_tooltip},
+        // debugging::debug_states,
+        input::{complete_wreck_search, player_input},
+        inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
+        main_menu::{button_system, cleanup_menu, setup_main_menu},
+        map::init_map,
+        map_indexing::map_indexing,
+        melee::melee_combat_system,
+        pirate_ai::pirate_ai,
+        player::init_player,
+        regen::regen_health,
+        terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
+        time::{increment_time, GameTime},
+    },
 };
 
-use crate::utilities::new_game;
-
 mod geometry;
+pub mod item_catalog;
+mod logging;
+pub mod ship_chassis;
+mod spawn_tables;
 mod spawner;
 mod text;
 mod utilities;
 
+mod resources;
+
+mod map_builders;
+
+pub mod components;
+
+mod systems;
+
+/// Selects the active screen or the current phase of a gameplay turn.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, States, Default)]
 // #[derive(Debug, Clone, Eq, PartialEq, Hash, Reflect, Resource, Default, InspectorOptions)]
 // #[reflect(Resource, InspectorOptions)]
 pub enum AppState {
     #[default]
-    LoadGame, // Basically everything that falls into StartUp
     MainMenu,
+    LoadGame,
     NewGame,
     NextLevel,
     AwaitingInput,
@@ -68,49 +82,101 @@ pub enum AppState {
     RunTimers,
     GameOver,
     InventoryMenu,
+    DropCargo,
 }
 
-fn main() {
+fn main() -> AppExit {
+    let mut app = App::new();
+
+    // Keep Bevy's panic handler and logger first so catalog failures are logged
+    // even if the window or renderer cannot be initialized.
+    app.add_plugins((PanicHandlerPlugin, logging::plugin()));
+    configure_map_override(&mut app);
+
+    let asset_base = FileAssetReader::get_base_path();
+    let items_path = asset_base.join(ITEMS_PATH);
+    let items = match ItemCatalog::load(&items_path) {
+        Ok(items) => items,
+        Err(error) => {
+            error!("Could not load item catalog: {error}");
+            return AppExit::error();
+        }
+    };
+    info!(path = %items_path.display(), "Loaded item catalog");
+
+    let chassis = match ShipChassisCatalog::load(&asset_base.join(SHIP_CHASSIS_PATH)) {
+        Ok(chassis) => chassis,
+        Err(error) => {
+            error!("Could not load ship chassis catalog: {error}");
+            return AppExit::error();
+        }
+    };
+    let spawn_tables =
+        match SpawnTables::load(&asset_base.join(SPAWN_TABLES_PATH), &chassis, &items) {
+            Ok(spawn_tables) => spawn_tables,
+            Err(error) => {
+                error!("Could not load spawn tables: {error}");
+                return AppExit::error();
+            }
+        };
+
     // Terminal resource
     let terminal = Terminal::default();
     let (screen_width, screen_height) = terminal.get_screen_dim();
 
     // App Builder.
-    App::new()
-        // Window example: https://github.com/bevyengine/bevy/blob/v0.17.2/examples/window/window_settings.rs
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Space Trader".to_string(),
-                resolution: (screen_width as u32, screen_height as u32).into(),
-                resizable: false,
-                ..Default::default()
-            }),
-            ..default()
-        }))
+    app.insert_resource(items)
+        .insert_resource(chassis)
+        .insert_resource(spawn_tables)
+        .add_plugins(
+            DefaultPlugins
+                .build()
+                .disable::<PanicHandlerPlugin>()
+                .disable::<LogPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Space Trader".to_string(),
+                        resolution: (screen_width as u32, screen_height as u32).into(),
+                        resizable: false,
+                        ..Default::default()
+                    }),
+                    ..default()
+                }),
+        )
         // Resources
         .insert_resource(ClearColor(Color::BLACK)) // App bg color.
         .insert_resource(terminal)
         .insert_resource(GameTime { tick: 0 })
         .insert_resource(GameLog::default())
+        .init_resource::<RunProgress>()
         .init_state::<AppState>()
         // .register_type::<AppState>() // use for ResourceInspectorPlugin
         // Startup systems
+        .add_systems(PreStartup, || info!("Space Trader started!"))
         .add_systems(Startup, (init_camera, init_terminal, init_map, init_player))
-        .add_systems(PostStartup, new_game)
+        // Main menu systems
+        .add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
+        .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
+        .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
         // Render Systems (run every frame in Update schedule)
         // .add_systems(Update, bevy::window::close_on_esc)
         .add_systems(Update, (render_terminal, update_sidebars, map_indexing))
         // Map tooltip system with run condition
         .add_systems(Update, map_tooltip.run_if(run_map_tooltip))
-        // Inventory menu system
+        // Inventory overlay
+        .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
+        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
         .add_systems(
             Update,
-            inventory_menu.run_if(in_state(AppState::InventoryMenu)),
+            (inventory_menu_input, refresh_cargo_labels)
+                .chain()
+                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
         )
         // Game Systems
         // TODO: On new game, clear the World
         .add_systems(OnEnter(AppState::NewGame), build_new_map)
         .add_systems(OnEnter(AppState::NextLevel), build_new_map)
+        .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
         .add_systems(
             Update,
             increment_time.run_if(in_state(AppState::IncrementTime)),
@@ -130,5 +196,5 @@ fn main() {
             delete_the_dead.run_if(in_state(AppState::DeleteDead)),
         )
         .add_systems(Update, regen_health.run_if(in_state(AppState::RunTimers)))
-        .run();
+        .run()
 }

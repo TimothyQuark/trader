@@ -1,6 +1,9 @@
-use crate::geometry::Rect;
-use crate::systems::map::Map;
-use crate::systems::map::MapTileType;
+//! Shared terrain-carving helpers for map generation.
+
+use crate::{
+    geometry::Rect,
+    systems::map::{Map, MapTileType},
+};
 
 /// Cut a rectangle of empty space
 pub fn apply_room_to_map(map: &mut Map, room: &Rect) {
@@ -11,15 +14,6 @@ pub fn apply_room_to_map(map: &mut Map, room: &Rect) {
             if idx > 0 && idx < ((map.width * map.height) - 1) as usize {
                 map.tiles[idx as usize] = MapTileType::Space;
             }
-            // else {
-            //     panic!(
-            //         "Trying to apply room tile that is out of map range.x:{}, y:{}, idx:{}. max_idx: {}",
-            //         x,
-            //         y,
-            //         idx,
-            //         (map.width * map.height) - 1
-            //     );
-            // }
         }
     }
 }
