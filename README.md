@@ -33,7 +33,7 @@ Moving toward an adjacent ship attacks it instead of moving. This works in all e
 | `.` | Wait one turn without moving. |
 | `E` | Enter the wormhole on your tile to travel to the next map. |
 | `I` | Open **Ship Cargo**. |
-| `G` | Open **Debris Pickup** if there is debris on your tile. |
+| `G` | Open **Debris Pickup** on ordinary debris. On a wreck, the first press spends three ticks searching; press again to pick up any salvage. |
 | Hover over a tile | Highlight the tile and show information about its terrain or occupants when available. |
 | Left-click an occupied tile | Cycle the tooltip through its occupants and terrain. |
 

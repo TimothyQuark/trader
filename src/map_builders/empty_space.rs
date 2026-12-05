@@ -12,6 +12,7 @@ use super::{common::apply_room_to_map, MapBuilder};
 use crate::{
     components::map::Position,
     geometry::Rect,
+    item_catalog::ItemCatalog,
     ship_chassis::ShipChassisCatalog,
     spawn_tables::{SpawnTables, EMPTY_SPACE_TABLE},
     spawner::spawn_room,
@@ -52,6 +53,7 @@ impl MapBuilder for EmptySpaceBuilder {
     fn spawn_entities(
         &mut self,
         commands: &mut Commands,
+        _items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
         spawn_tables: &SpawnTables,
     ) {

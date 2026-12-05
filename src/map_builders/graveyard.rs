@@ -10,9 +10,10 @@ use super::{common::apply_room_to_map, MapBuilder};
 use crate::{
     components::{inventory::Inventory, map::Position},
     geometry::Rect,
+    item_catalog::{ItemCatalog, REPAIR_KIT_ID},
     ship_chassis::ShipChassisCatalog,
     spawn_tables::SpawnTables,
-    spawner::spawn_debris,
+    spawner::spawn_wreck,
     systems::map::{Map, MapTileType},
 };
 
@@ -30,6 +31,8 @@ const ASTEROID_FILL_CHANCE: f64 = 0.6;
 // Weighted A* to find path to wormhole, else clear asteroids in the way
 const ASTEROID_ROUTE_COST: u32 = 6;
 const ROUTE_OVERLAP_COST: u32 = 8;
+
+const WRECK_SALVAGE_CHANCE: f64 = 0.65;
 
 const WRECK_CLUSTER_COUNT: usize = 5; // Number of wreck clusters per map
 const WRECK_COUNT: RangeInclusive<usize> = 2..=8; // Wrecks per cluster
@@ -238,12 +241,22 @@ impl MapBuilder for GraveyardBuilder {
     fn spawn_entities(
         &mut self,
         commands: &mut Commands,
+        items: &ItemCatalog,
         _chassis: &ShipChassisCatalog,
         _spawn_tables: &SpawnTables,
     ) {
+        let mut rng = rand::rng();
         for &index in &self.wreck_sites {
             let (x, y) = self.map.idx_xy(index);
-            spawn_debris(commands, x as i32, y as i32, Inventory::default());
+            let mut cargo = Inventory::default();
+            if rng.random_bool(WRECK_SALVAGE_CHANCE) {
+                if let Some(scrap) = items.get("item_scrap") {
+                    cargo.add(scrap.id.as_str(), rng.random_range(1..=4));
+                } else {
+                    cargo.add(REPAIR_KIT_ID, 1);
+                }
+            }
+            spawn_wreck(commands, x as i32, y as i32, cargo);
         }
     }
 

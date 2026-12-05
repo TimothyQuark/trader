@@ -11,17 +11,19 @@ use super::{
 use crate::{
     components::{
         combat::WantsToMelee,
-        inventory::{Debris, Inventory},
+        inventory::{Debris, Inventory, WreckSearchState},
         map::Position,
         ships::{Player, Ship, ShipStats},
         timers::WaitTimer,
     },
     item_catalog::ItemCatalog,
+    spawner::{debris_appearance, wreck_appearance},
     AppState,
 };
 
 const MOVE_REPEAT_DELAY_SECS: f64 = 0.25; // Delay before repeat move active
 const MOVE_REPEAT_INTERVAL_SECS: f64 = 0.1; // Interval between repeat move actions
+const WRECK_SEARCH_TICKS: u64 = 3;
 
 /// Tracks which arrow is repeating and when the next move can be attempted.
 pub(crate) struct MovementRepeat {
@@ -36,6 +38,7 @@ enum PlayerAction {
     WaitTurn, // Player pressed button to wait in place for single game turn
     Moved,
     MeleeAttack,
+    SearchWreck,
     OpenInventoryMenu, // Player enters the inventory menu
     EnterWormhole,     // Player tries to enter wormhole and go to next level
 }
@@ -51,7 +54,10 @@ pub fn player_input(
     items: Res<ItemCatalog>,
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
-    debris: Query<(Entity, &Position, &Inventory), (With<Debris>, Without<Ship>)>,
+    debris: Query<
+        (Entity, &Position, &Inventory, Option<&WreckSearchState>),
+        (With<Debris>, Without<Ship>),
+    >,
     // mut key_evr: EventReader<KeyboardInput>, // Used for debugging // input::{keyboard::KeyboardInput, ButtonState},
     mut set: ParamSet<(
         //p0: player, p1: other ships
@@ -88,24 +94,41 @@ pub fn player_input(
         } else if keys.just_pressed(KeyCode::KeyG) {
             let player_query = set.p0();
             let (_, player_position, _, _) = player_query.single().unwrap();
-            if let Some((entity, _, stock)) =
-                debris.iter().find(|(_, pos, _)| *pos == player_position)
-            {
-                if stock.stacks().is_empty() {
-                    commands
-                        .entity(entity)
-                        .insert(crate::spawner::debris_appearance(true));
+            let target = debris
+                .iter()
+                .filter(|(_, position, _, _)| *position == player_position)
+                .min_by_key(|(_, _, stock, search)| match search {
+                    Some(WreckSearchState::Unsearched | WreckSearchState::Searching) => 0,
+                    Some(WreckSearchState::Searched) if !stock.stacks().is_empty() => 1,
+                    None if !stock.stacks().is_empty() => 2,
+                    Some(WreckSearchState::Searched) => 3,
+                    None => 4,
+                });
+            match target {
+                Some((entity, _, _, Some(WreckSearchState::Unsearched))) => {
+                    commands.entity(entity).insert(WreckSearchState::Searching);
+                    moved = PlayerAction::SearchWreck;
                 }
-                commands.spawn((
-                    CargoDraft::pickup(entity, stock, &items),
-                    DespawnOnExit(AppState::InventoryMenu),
-                ));
-                moved = PlayerAction::OpenInventoryMenu;
-            } else {
-                log.new_log(
+                Some((_, _, _, Some(WreckSearchState::Searching))) => {}
+                Some((_, _, stock, Some(WreckSearchState::Searched)))
+                    if stock.stacks().is_empty() =>
+                {
+                    log.new_log("The wreck is empty".to_owned(), game_time.tick);
+                }
+                Some((entity, _, stock, _)) => {
+                    if stock.stacks().is_empty() {
+                        commands.entity(entity).insert(debris_appearance(true));
+                    }
+                    commands.spawn((
+                        CargoDraft::pickup(entity, stock, &items),
+                        DespawnOnExit(AppState::InventoryMenu),
+                    ));
+                    moved = PlayerAction::OpenInventoryMenu;
+                }
+                None => log.new_log(
                     "There's nothing to pick up here.".to_owned(),
                     game_time.tick,
-                );
+                ),
             }
         } else if repeat.as_ref().is_some_and(|repeat| now >= repeat.next_at) {
             movement = held_move;
@@ -139,13 +162,16 @@ pub fn player_input(
         PlayerAction::WaitTurn => {
             set.p0().single_mut().unwrap().2.as_mut().turns += 1;
         }
+        PlayerAction::SearchWreck => {
+            set.p0().single_mut().unwrap().2.as_mut().turns += WRECK_SEARCH_TICKS;
+        }
         PlayerAction::EnterWormhole => {}
         PlayerAction::OpenInventoryMenu => {}
     }
 
     // Check what action player undertook
     if moved == PlayerAction::EnterWormhole {
-        println!("Player entered wormhole on turn {}", game_time.tick);
+        info!("Player entered wormhole on turn {}", game_time.tick);
         *repeat = None;
         next_state.set(AppState::NextLevel);
     } else if moved == PlayerAction::OpenInventoryMenu {
@@ -153,11 +179,37 @@ pub fn player_input(
         next_state.set(AppState::InventoryMenu);
     } else if moved != PlayerAction::NoAction {
         // Player took action, skip TransitionTime and instead go to RunAI
-        // println!("Player took action {:?} on turn {}", moved, game_time.tick);
+        // trace!("Player took action {:?} on turn {}", moved, game_time.tick);
         next_state.set(AppState::RunAI);
     }
+}
 
-    // println!("No player input detected");
+/// Reveals the result once the search time has elapsed and the player can act again.
+pub(crate) fn complete_wreck_search(
+    mut commands: Commands,
+    player: Single<&Position, With<Player>>,
+    mut wrecks: Query<(Entity, &Position, &Inventory, &mut WreckSearchState)>,
+    time: Res<GameTime>,
+    mut log: ResMut<GameLog>,
+) {
+    for (entity, position, stock, mut search) in &mut wrecks {
+        if *search != WreckSearchState::Searching {
+            continue;
+        }
+        if position != *player {
+            *search = WreckSearchState::Unsearched;
+            continue;
+        }
+
+        *search = WreckSearchState::Searched;
+        let message = if stock.stacks().is_empty() {
+            commands.entity(entity).insert(wreck_appearance(true));
+            "The wreck is empty"
+        } else {
+            "You found salvage!"
+        };
+        log.new_log(message.to_owned(), time.tick);
+    }
 }
 
 /// Resolves active arrow keys, giving modified diagonals precedence over cardinal moves.

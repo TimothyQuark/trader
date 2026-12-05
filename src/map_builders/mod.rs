@@ -11,6 +11,7 @@ use rand::RngExt;
 use self::{empty_space::EmptySpaceBuilder, graveyard::GraveyardBuilder};
 use crate::{
     components::{common::DeleteOnNewLevel, map::Position, ships::Player},
+    item_catalog::ItemCatalog,
     resources::RunProgress,
     ship_chassis::ShipChassisCatalog,
     spawn_tables::SpawnTables,
@@ -69,6 +70,7 @@ pub fn build_new_map(
     mut progress: ResMut<RunProgress>,
     game_time: Res<GameTime>,
     mut game_log: ResMut<GameLog>,
+    items: Res<ItemCatalog>,
     chassis: Res<ShipChassisCatalog>,
     spawn_tables: Res<SpawnTables>,
     map_override: Option<Res<MapOverride>>,
@@ -129,7 +131,7 @@ pub fn build_new_map(
     player_query.single_mut().unwrap().y = player_pos.y;
 
     // Spawn entities on the map
-    result.spawn_entities(&mut commands, &chassis, &spawn_tables);
+    result.spawn_entities(&mut commands, &items, &chassis, &spawn_tables);
 
     progress.depth = new_depth;
 
@@ -143,6 +145,7 @@ pub trait MapBuilder {
     fn spawn_entities(
         &mut self,
         commands: &mut Commands,
+        items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
         spawn_tables: &SpawnTables,
     );
@@ -157,20 +160,26 @@ mod tests {
     use bevy::state::app::StatesPlugin;
 
     use super::*;
-    use crate::{components::inventory::Debris, item_catalog::test_item_catalog, ship_chassis};
+    use crate::{
+        components::inventory::{Debris, WreckSearchState},
+        item_catalog::test_item_catalog,
+        ship_chassis,
+    };
 
     #[test]
     fn map_override_applies_to_every_level_after_depth_one() {
         let mut app = App::new();
         let chassis = ship_chassis::test_catalog(100);
+        let items = test_item_catalog();
         let tables = SpawnTables::parse(
             "(ships: [], tables: [(id: \"empty_space\", attempts: \
              (min: 0, max: 0, offset: 0, per_depth: 0), entries: [(target: Nothing, weight: 1)])])",
             &chassis,
-            &test_item_catalog(),
+            &items,
         )
         .unwrap();
         app.add_plugins(StatesPlugin)
+            .insert_resource(items)
             .insert_resource(chassis)
             .insert_resource(tables)
             .init_resource::<RunProgress>()
@@ -214,7 +223,7 @@ mod tests {
                 .iter()
                 .any(|tile| matches!(tile, MapTileType::Star(_))));
             assert!(world
-                .query_filtered::<Entity, With<Debris>>()
+                .query_filtered::<Entity, (With<Debris>, With<WreckSearchState>)>()
                 .iter(world)
                 .next()
                 .is_some());

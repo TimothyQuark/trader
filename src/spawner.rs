@@ -8,7 +8,7 @@ use rand::{distr::Distribution, rngs::StdRng, RngExt, SeedableRng};
 use crate::{
     components::{
         common::{DeleteOnNewLevel, GameName},
-        inventory::{Debris, Inventory},
+        inventory::{Debris, Inventory, WreckSearchState},
         map::{BlockTile, Position},
         rendering::Renderable,
         ships::{Pirate, Ship},
@@ -166,7 +166,7 @@ pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
             glyph: 'º',
             fg: color.into(),
             bg: None,
-            render_order: 3,
+            render_order: 4, // Draw wrecks above debris on shared tiles.
         },
         GameName {
             name: name.to_owned(),
@@ -176,10 +176,49 @@ pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
     )
 }
 
+/// Wrecks have the same appearance until they are searched and found empty or emptied.
+pub(crate) fn wreck_appearance(empty: bool) -> (Renderable, GameName, Name) {
+    let (glyph, name, color) = if empty {
+        ('╫', "Empty Wreck", css::DIM_GRAY)
+    } else {
+        ('╬', "Ship Wreck", css::LIGHT_STEEL_BLUE)
+    };
+    (
+        Renderable {
+            glyph,
+            fg: color.into(),
+            bg: None,
+            render_order: 3,
+        },
+        GameName {
+            name: name.to_owned(),
+            l_name: None,
+        },
+        Name::new(name),
+    )
+}
+
+/// Spawns a distinct wreck with undiscovered cargo, even if a debris pile shares its tile.
+pub(crate) fn spawn_wreck(commands: &mut Commands, x: i32, y: i32, inventory: Inventory) -> Entity {
+    commands
+        .spawn((
+            Debris,
+            WreckSearchState::Unsearched,
+            DeleteOnNewLevel,
+            Position { x, y },
+            wreck_appearance(false),
+            inventory,
+        ))
+        .id()
+}
+
 /// Spawn debris pile at given tile, merging the cargo if a pile is already there.
 pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventory) {
     commands.queue(move |world: &mut World| {
-        let mut piles = world.query_filtered::<(Entity, &Position, &mut Inventory), With<Debris>>();
+        let mut piles = world.query_filtered::<
+            (Entity, &Position, &mut Inventory),
+            (With<Debris>, Without<WreckSearchState>),
+        >();
 
         for (entity, pos, mut existing_inventory) in piles.iter_mut(world) {
             if pos.x == x && pos.y == y {

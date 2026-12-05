@@ -32,7 +32,7 @@ use crate::{
         damage_system::{damage_system, delete_the_dead},
         hover_tooltip::{map_tooltip, run_map_tooltip},
         // debugging::debug_states,
-        input::player_input,
+        input::{complete_wreck_search, player_input},
         inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
         main_menu::{button_system, cleanup_menu, setup_main_menu},
         map::init_map,
@@ -176,6 +176,7 @@ fn main() -> AppExit {
         // TODO: On new game, clear the World
         .add_systems(OnEnter(AppState::NewGame), build_new_map)
         .add_systems(OnEnter(AppState::NextLevel), build_new_map)
+        .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
         .add_systems(
             Update,
             increment_time.run_if(in_state(AppState::IncrementTime)),

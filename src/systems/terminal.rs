@@ -42,6 +42,12 @@ impl GameLog {
         let s = format!("Turn {:>5}:  {entry}", time);
         self.entries.push(s);
     }
+
+    /// Make entries accessible for test assertions.
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> &[String] {
+        &self.entries
+    }
 }
 
 /// Holds the terminal layout, tile layers, queued highlights, and sidebar text.

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bevy::prelude::Component;
+use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::item_catalog::{ItemCatalog, ItemId};
@@ -43,6 +43,14 @@ impl Default for Inventory {
 /// Marks an entity as a debris pile that the player can search.
 #[derive(Component)]
 pub struct Debris;
+
+/// Graveyard wrecks must be searched before their cargo can be picked up.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WreckSearchState {
+    Unsearched,
+    Searching,
+    Searched,
+}
 
 /// Explains why a selection could not be transferred or discarded.
 #[derive(Debug, PartialEq, Eq)]
@@ -227,7 +235,7 @@ impl Inventory {
             cargo.add(stack.item.as_str(), stack.quantity);
         }
 
-        println!("Surviving cargo : {:#?}", cargo);
+        trace!("Surviving cargo : {:#?}", cargo);
 
         Some(cargo)
     }

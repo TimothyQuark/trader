@@ -6,13 +6,14 @@ use bevy::{input::keyboard::Key, prelude::*};
 
 use crate::{
     components::{
-        inventory::{Debris, Inventory, ItemStack, TransferError},
+        inventory::{Debris, Inventory, ItemStack, TransferError, WreckSearchState},
         map::Position,
         rendering::MouseTooltip,
         ships::Player,
         timers::WaitTimer,
     },
     item_catalog::{ItemCatalog, ItemId},
+    spawner::{debris_appearance, wreck_appearance},
     text::default_textstyle,
     AppState,
 };
@@ -440,7 +441,10 @@ pub fn inventory_menu_input(
     characters: Res<ButtonInput<Key>>,
     items: Res<ItemCatalog>,
     mut drafts: Query<&mut CargoDraft>,
-    mut wrecks: Query<(&Position, &mut Inventory), (With<Debris>, Without<Player>)>,
+    mut wrecks: Query<
+        (&Position, &mut Inventory, Option<&WreckSearchState>),
+        (With<Debris>, Without<Player>),
+    >,
     mut player: Single<(&Position, &mut Inventory, &mut WaitTimer), With<Player>>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -468,11 +472,16 @@ pub fn inventory_menu_input(
     let confirm = keys.just_pressed(KeyCode::Enter);
     match draft.action {
         CargoAction::Pickup(target) => {
-            let Ok((wreck_position, mut stock)) = wrecks.get_mut(target) else {
+            let Ok((wreck_position, mut stock, search)) = wrecks.get_mut(target) else {
                 next_state.set(AppState::AwaitingInput);
                 return;
             };
-            if wreck_position != *player_position {
+            if wreck_position != *player_position
+                || matches!(
+                    search,
+                    Some(WreckSearchState::Unsearched | WreckSearchState::Searching)
+                )
+            {
                 next_state.set(AppState::AwaitingInput);
                 return;
             }
@@ -488,9 +497,12 @@ pub fn inventory_menu_input(
                         if stock.stacks().is_empty() {
                             info!("Picked up {:?}", &draft.selected);
 
-                            commands
-                                .entity(target)
-                                .insert(crate::spawner::debris_appearance(true));
+                            let appearance = if search.is_some() {
+                                wreck_appearance(true)
+                            } else {
+                                debris_appearance(true)
+                            };
+                            commands.entity(target).insert(appearance);
                         }
                         wait.turns += units * PICKUP_TICKS_PER_UNIT;
                         next_state.set(AppState::RunAI);
@@ -580,15 +592,16 @@ mod tests {
 
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
 
+    use super::super::test_support::{tap, tap_character};
     use super::*;
     use crate::{
         components::{common::GameName, rendering::Renderable, ships::ShipStats},
         item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
-        spawner::spawn_debris,
+        spawner::{spawn_debris, spawn_wreck},
         systems::{
             damage_system::{damage_system, delete_the_dead},
-            input::player_input,
+            input::{complete_wreck_search, player_input},
             map::Map,
             melee::melee_combat_system,
             pirate_ai::pirate_ai,
@@ -601,29 +614,6 @@ mod tests {
 
     const SCRAP: &str = "item_scrap";
     const SPICES: &str = "item_spices";
-
-    fn tap(app: &mut App, key: KeyCode) {
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(key);
-        app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .reset(key);
-        app.update(); // Apply the state requested on the keypress.
-    }
-
-    fn tap_character(app: &mut App, character: &str) {
-        let key = Key::Character(character.into());
-        app.world_mut()
-            .resource_mut::<ButtonInput<Key>>()
-            .press(key.clone());
-        app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<Key>>()
-            .reset(key);
-        app.update();
-    }
 
     fn menu_app() -> App {
         let mut app = App::new();
@@ -663,6 +653,7 @@ mod tests {
                 Update,
                 increment_time.run_if(in_state(AppState::IncrementTime)),
             )
+            .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
             .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
             .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
             .add_systems(
@@ -673,6 +664,110 @@ mod tests {
             );
         app.update();
         app
+    }
+
+    #[test]
+    fn graveyard_wrecks_reveal_cargo_only_after_a_paid_search() {
+        // Sweet lord, this is truly AI coding hell
+        let state = |app: &App| *app.world().resource::<State<AppState>>().get();
+        for quantity in [0, 2] {
+            let mut app = menu_app();
+            let world = app.world_mut();
+            let player = world
+                .query_filtered::<Entity, With<Player>>()
+                .single(world)
+                .unwrap();
+            let mut stock = Inventory::default();
+            stock.add(SCRAP, quantity);
+            let wreck = spawn_wreck(&mut world.commands(), 0, 0, stock);
+            world.flush();
+            if quantity > 0 {
+                // Combat debris on the same tile should neither merge nor bypass the search.
+                let mut debris = Inventory::default();
+                debris.add(SCRAP, 4);
+                spawn_debris(&mut world.commands(), 0, 0, debris);
+                world.flush();
+                let pile = world
+                    .query_filtered::<&Inventory, (With<Debris>, Without<WreckSearchState>)>()
+                    .single(world)
+                    .unwrap();
+                assert_eq!(pile.quantity(SCRAP), 4);
+            }
+            let (unsearched, unsearched_name, _) = wreck_appearance(false);
+            let visible = world.get::<Renderable>(wreck).unwrap();
+            assert_eq!(
+                (visible.glyph, visible.fg),
+                (unsearched.glyph, unsearched.fg)
+            );
+            assert_eq!(
+                world.get::<GameName>(wreck).unwrap().name,
+                unsearched_name.name
+            );
+            assert_eq!(
+                world.get::<Inventory>(wreck).unwrap().quantity(SCRAP),
+                quantity
+            );
+
+            tap(&mut app, KeyCode::KeyG);
+            let world = app.world_mut();
+            assert_eq!(
+                world.get::<WreckSearchState>(wreck),
+                Some(&WreckSearchState::Searching)
+            );
+            assert_eq!(world.resource::<GameTime>().tick, 7);
+            assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 3);
+            assert!(world.resource::<GameLog>().entries().is_empty());
+            assert!(world.query::<&CargoDraft>().iter(world).next().is_none());
+            assert_eq!(
+                world.get::<Renderable>(wreck).unwrap().glyph,
+                unsearched.glyph
+            );
+
+            advance_to_player_turn(&mut app);
+            let world = app.world();
+            assert_eq!(world.resource::<GameTime>().tick, 10);
+            assert_eq!(world.get::<Inventory>(player).unwrap().quantity(SCRAP), 0);
+            assert_eq!(
+                world.get::<WreckSearchState>(wreck),
+                Some(&WreckSearchState::Searched)
+            );
+            let message = if quantity == 0 {
+                "The wreck is empty"
+            } else {
+                "You found salvage!"
+            };
+            assert!(world
+                .resource::<GameLog>()
+                .entries()
+                .last()
+                .unwrap()
+                .ends_with(message));
+
+            tap(&mut app, KeyCode::KeyG);
+            assert_eq!(app.world().resource::<GameTime>().tick, 10);
+            if quantity == 0 {
+                assert_eq!(state(&app), AppState::AwaitingInput);
+            } else {
+                assert_eq!(state(&app), AppState::InventoryMenu);
+                tap(&mut app, KeyCode::Escape);
+                tap(&mut app, KeyCode::KeyG);
+                assert_eq!(state(&app), AppState::InventoryMenu);
+                tap_character(&mut app, ">");
+                tap_character(&mut app, ">");
+                tap(&mut app, KeyCode::Enter);
+                assert_eq!(app.world().get::<WaitTimer>(player).unwrap().turns, 2);
+                advance_to_player_turn(&mut app);
+                assert_eq!(app.world().resource::<GameTime>().tick, 12);
+                let cargo = app.world().get::<Inventory>(player).unwrap();
+                assert_eq!(cargo.quantity(SCRAP), 2);
+            }
+
+            let (empty, empty_name, _) = wreck_appearance(true);
+            let world = app.world();
+            let visible = world.get::<Renderable>(wreck).unwrap();
+            assert_eq!((visible.glyph, visible.fg), (empty.glyph, empty.fg));
+            assert_eq!(world.get::<GameName>(wreck).unwrap().name, empty_name.name);
+        }
     }
 
     #[test]
@@ -1098,7 +1193,7 @@ mod tests {
                 return;
             }
         }
-        panic!("pickup did not return to player input");
+        panic!("action did not return to player input");
     }
 
     #[test]

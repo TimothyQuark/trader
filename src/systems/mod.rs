@@ -29,3 +29,6 @@ pub mod regen;
 pub mod inventory;
 
 pub mod main_menu;
+
+#[cfg(test)]
+pub(crate) mod test_support;
