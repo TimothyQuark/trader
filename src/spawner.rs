@@ -125,15 +125,15 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &S
     for roll in &ship.cargo_rolls {
         if rng.random_bool(roll.chance) {
             let quantity = rng.random_range(roll.min_quantity..=roll.max_quantity);
-            cargo.add(roll.kind, quantity);
+            cargo.add(roll.item.as_str(), quantity);
         }
     }
 
     for stack in &ship.visible_stacks {
-        cargo.add(stack.kind, stack.quantity);
+        cargo.add(stack.item.as_str(), stack.quantity);
     }
     for stack in &ship.hidden_stacks {
-        cargo.add_hidden(stack.kind, stack.quantity);
+        cargo.add_hidden(stack.item.as_str(), stack.quantity);
     }
 
     commands
@@ -213,11 +213,8 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
 mod tests {
     use super::*;
     use crate::{
-        components::{
-            inventory::ItemKind,
-            ships::{ShipChassis, ShipStats},
-        },
-        item_catalog::test_item_catalog,
+        components::ships::{ShipChassis, ShipStats},
+        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
     };
 
@@ -225,6 +222,7 @@ mod tests {
     fn rooms_spawn_their_configured_ships_with_distinct_chassis() {
         let mut app = App::new();
         let chassis = test_catalog(1000);
+
         let tables = SpawnTables::parse(
             r##"(
                 ships: [
@@ -232,11 +230,11 @@ mod tests {
                     (
                         id: "raider", name: "Test Raider", glyph: 'r', chassis: "chassis_pirate_big",
                         fg: "#00FF00",
-                        visible_stacks: [(kind: Scrap, quantity: 2)],
-                        hidden_stacks: [(kind: RepairKit, quantity: 3)],
+                        visible_stacks: [(item: "item_scrap", quantity: 2)],
+                        hidden_stacks: [(item: "item_repair_kit", quantity: 3)],
                         cargo_rolls: [
-                            (kind: Spices, chance: 1.0, min_quantity: 4, max_quantity: 4),
-                            (kind: Plastics, chance: 0.0, min_quantity: 5, max_quantity: 5),
+                            (item: "item_coil", chance: 1.0, min_quantity: 4, max_quantity: 4),
+                            (item: "item_plastics", chance: 0.0, min_quantity: 5, max_quantity: 5),
                         ],
                     ),
                 ],
@@ -285,14 +283,14 @@ mod tests {
         assert_eq!(escort_renderable.fg, Color::srgb(1.0, 0.0, 0.0));
         assert_eq!(raider_renderable.fg, Color::srgb(0.0, 1.0, 0.0));
         assert!(escort_cargo.stacks().is_empty());
-        assert_eq!(raider_cargo.quantity(ItemKind::Scrap), 2);
-        assert_eq!(raider_cargo.quantity(ItemKind::RepairKit), 0);
-        assert_eq!(raider_cargo.quantity(ItemKind::Spices), 4);
-        assert_eq!(raider_cargo.quantity(ItemKind::Plastics), 0);
+        assert_eq!(raider_cargo.quantity("item_scrap"), 2);
+        assert_eq!(raider_cargo.quantity(REPAIR_KIT_ID), 0);
+        assert_eq!(raider_cargo.quantity("item_coil"), 4);
+        assert_eq!(raider_cargo.quantity("item_plastics"), 0);
         let surviving = raider_cargo
             .surviving_cargo(&mut StdRng::seed_from_u64(42))
             .expect("hidden cargo is guaranteed to survive");
-        assert_eq!(surviving.quantity(ItemKind::RepairKit), 3);
+        assert_eq!(surviving.quantity(REPAIR_KIT_ID), 3);
 
         for (
             (position, name, renderable, chassis, stats, cargo),

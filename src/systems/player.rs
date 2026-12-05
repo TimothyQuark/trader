@@ -2,12 +2,12 @@ use bevy::prelude::*;
 
 use crate::components::{
     common::GameName,
-    inventory::ItemKind,
     map::Position,
     rendering::Renderable,
     ships::{Player, Ship},
     timers::{HealthTimer, WaitTimer},
 };
+use crate::item_catalog::REPAIR_KIT_ID;
 use crate::ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS};
 
 /// Spawn the player entity
@@ -20,7 +20,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
     cargo.credits = 100;
 
     // Player always spawns with a Repair Kit at the start
-    cargo.add(ItemKind::RepairKit, 2);
+    cargo.add(REPAIR_KIT_ID, 2);
 
     // Simple way to create an entity and return an id directly inside the function.
     let player = commands
@@ -55,6 +55,7 @@ mod tests {
             inventory::Inventory,
             ships::{ShipChassis, ShipStats},
         },
+        item_catalog::test_item_catalog,
         ship_chassis::test_catalog,
     };
 
@@ -77,8 +78,11 @@ mod tests {
         let [kit] = cargo.stacks() else {
             panic!("expected one starting stack")
         };
-        assert_eq!((kit.kind, kit.quantity), (ItemKind::RepairKit, 2));
+        assert_eq!((kit.item.as_str(), kit.quantity), (REPAIR_KIT_ID, 2));
         assert_eq!(cargo.credits, 100);
-        assert_eq!((cargo.used_weight(), cargo.capacity), (50, 175));
+        assert_eq!(
+            (cargo.used_weight(&test_item_catalog()), cargo.capacity),
+            (50, 175)
+        );
     }
 }

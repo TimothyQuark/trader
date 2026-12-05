@@ -1,79 +1,22 @@
 use std::collections::HashMap;
 
 use bevy::prelude::Component;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-pub enum ItemKind {
-    Scrap,
-    Spices,
-    Plastics,
-    RepairKit,
-}
+use crate::item_catalog::{ItemCatalog, ItemId};
 
-impl ItemKind {
-    // Bridge the existing inventory enum to the catalog until stacks store item IDs.
-    pub(crate) const fn catalog_id(self) -> &'static str {
-        match self {
-            Self::Scrap => "item_scrap",
-            Self::Spices => "item_spices",
-            Self::Plastics => "item_plastics",
-            Self::RepairKit => "item_repair_kit",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Scrap => "Scrap",
-            Self::Spices => "Spices",
-            Self::Plastics => "Plastics",
-            Self::RepairKit => "Repair Kit",
-        }
-    }
-
-    // Weight per item unit
-    pub fn unit_weight(self) -> u32 {
-        match self {
-            Self::Scrap => 10,
-            Self::Spices => 1,
-            Self::Plastics => 5,
-            Self::RepairKit => 25,
-        }
-    }
-
-    fn weight_for(self, quantity: u32) -> u64 {
-        u64::from(quantity) * u64::from(self.unit_weight())
-    }
-
-    // Credits per item unit
-    pub fn base_credits(self) -> u32 {
-        match self {
-            Self::Scrap => 10,
-            Self::Spices => 100,
-            Self::Plastics => 25,
-            Self::RepairKit => 100,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemStack {
-    pub kind: ItemKind,
+    pub item: ItemId,
     pub quantity: u32,
 }
 
 impl ItemStack {
-    // This exists because in the future there
-    // may be weight modifiers
-    pub fn total_weight(&self) -> u64 {
-        self.kind.weight_for(self.quantity)
-    }
-
-    // Modifiers may change this equation in future
-    // e.g. bartering skill
-    pub fn total_credits(&self) -> u64 {
-        u64::from(self.kind.base_credits()) * u64::from(self.quantity)
+    pub fn total_weight(&self, items: &ItemCatalog) -> u64 {
+        items
+            .definition(self.item.as_str())
+            .weight_for(self.quantity)
     }
 }
 
@@ -99,13 +42,16 @@ pub struct Debris;
 #[derive(Debug, PartialEq, Eq)]
 pub enum TransferError {
     InsufficientStock {
-        kind: ItemKind,
+        item: ItemId,
         requested: u32,
         available: u32,
     },
     CapacityExceeded {
         projected_weight: u64,
         capacity: u32,
+    },
+    QuantityOverflow {
+        item: ItemId,
     },
 }
 
@@ -125,8 +71,21 @@ impl Inventory {
         &self.stacks
     }
 
-    pub fn used_weight(&self) -> u64 {
-        self.stacks().iter().map(ItemStack::total_weight).sum()
+    /// Iterate through self, adding weight using the values found in ItemCatalog
+    pub fn used_weight(&self, items: &ItemCatalog) -> u64 {
+        self.stacks()
+            .iter()
+            .map(|stack| stack.total_weight(items))
+            .fold(0, u64::saturating_add)
+    }
+
+    /// Total weight of a selected item (e.g. in inventory) using values found in ItemCatalog
+    pub fn selection_weight(selected: &HashMap<ItemId, u32>, items: &ItemCatalog) -> u64 {
+        selected
+            .iter()
+            .filter(|&(_, &quantity)| quantity != 0)
+            .map(|(item, &quantity)| items.definition(item.as_str()).weight_for(quantity))
+            .fold(0, u64::saturating_add)
     }
 
     /// Move the entire selection or leave both inventories untouched.
@@ -134,13 +93,16 @@ impl Inventory {
     pub fn transfer_to(
         &mut self,
         destination: &mut Self,
-        selected: &HashMap<ItemKind, u32>,
+        selected: &HashMap<ItemId, u32>,
+        items: &ItemCatalog,
     ) -> Result<u64, TransferError> {
-        let (units, weight) = self.selection_totals(selected)?;
+        let units = self.selected_units(selected)?;
         if units == 0 {
             return Ok(0);
         }
-        let projected_weight = destination.used_weight() + weight;
+        let projected_weight = destination
+            .used_weight(items)
+            .saturating_add(Self::selection_weight(selected, items));
         if projected_weight > u64::from(destination.capacity) {
             return Err(TransferError::CapacityExceeded {
                 projected_weight,
@@ -148,83 +110,91 @@ impl Inventory {
             });
         }
 
+        for (item, &quantity) in selected {
+            if destination
+                .quantity(item.as_str())
+                .checked_add(quantity)
+                .is_none()
+            {
+                return Err(TransferError::QuantityOverflow { item: item.clone() });
+            }
+        }
         for stack in &self.stacks {
-            let quantity = selected.get(&stack.kind).copied().unwrap_or(0);
-            destination.add(stack.kind, quantity);
+            let quantity = selected.get(&stack.item).copied().unwrap_or(0);
+            destination.add(stack.item.as_str(), quantity);
         }
         self.subtract_selection(selected);
         Ok(units)
     }
 
     /// Discard the entire selection from real cargo, or leave it untouched if stock changed.
-    pub fn discard(&mut self, selected: &HashMap<ItemKind, u32>) -> Result<(), TransferError> {
-        self.selection_totals(selected)?;
+    pub fn discard(&mut self, selected: &HashMap<ItemId, u32>) -> Result<(), TransferError> {
+        self.selected_units(selected)?;
         self.subtract_selection(selected);
         Ok(())
     }
 
-    fn selection_totals(
-        &self,
-        selected: &HashMap<ItemKind, u32>,
-    ) -> Result<(u64, u64), TransferError> {
+    fn selected_units(&self, selected: &HashMap<ItemId, u32>) -> Result<u64, TransferError> {
         let mut units = 0;
-        let mut weight = 0;
-        for (&kind, &requested) in selected {
-            let available = self.quantity(kind);
+        for (item, &requested) in selected {
+            let available = self.quantity(item.as_str());
             if requested > available {
                 return Err(TransferError::InsufficientStock {
-                    kind,
+                    item: item.clone(),
                     requested,
                     available,
                 });
             }
             units += u64::from(requested);
-            weight += kind.weight_for(requested);
         }
-        Ok((units, weight))
+        Ok(units)
     }
 
-    pub fn quantity(&self, kind: ItemKind) -> u32 {
+    pub fn quantity(&self, item: &str) -> u32 {
         self.stacks
             .iter()
-            .find(|stack| stack.kind == kind)
+            .find(|stack| stack.item.as_str() == item)
             .map_or(0, |stack| stack.quantity)
     }
 
-    fn subtract_selection(&mut self, selected: &HashMap<ItemKind, u32>) {
+    fn subtract_selection(&mut self, selected: &HashMap<ItemId, u32>) {
         self.stacks.retain_mut(|stack| {
-            stack.quantity -= selected.get(&stack.kind).copied().unwrap_or(0);
+            stack.quantity -= selected.get(&stack.item).copied().unwrap_or(0);
             stack.quantity > 0
         });
     }
 
     /// Add item to real inventory
-    pub fn add(&mut self, kind: ItemKind, quantity: u32) {
-        Self::add_to(&mut self.stacks, kind, quantity);
+    pub fn add(&mut self, item: &str, quantity: u32) {
+        Self::add_to(&mut self.stacks, item, quantity);
     }
 
     /// Add item to hidden inventory
-    pub fn add_hidden(&mut self, kind: ItemKind, quantity: u32) {
-        Self::add_to(&mut self.hidden_stacks, kind, quantity);
+    pub fn add_hidden(&mut self, item: &str, quantity: u32) {
+        Self::add_to(&mut self.hidden_stacks, item, quantity);
     }
 
-    fn add_to(stacks: &mut Vec<ItemStack>, kind: ItemKind, quantity: u32) {
+    /// Helper method
+    fn add_to(stacks: &mut Vec<ItemStack>, item: &str, quantity: u32) {
         if quantity == 0 {
             return;
         }
 
         // Add quantity to inventory stack if it already exists
-        if let Some(stack) = stacks.iter_mut().find(|stack| stack.kind == kind) {
+        if let Some(stack) = stacks.iter_mut().find(|stack| stack.item.as_str() == item) {
             stack.quantity += quantity;
         } else {
-            stacks.push(ItemStack { kind, quantity });
+            stacks.push(ItemStack {
+                item: item.into(),
+                quantity,
+            });
         }
     }
 
-    // Merge inventories (e.g. multiple debris exist on same tile merge into one)
+    /// Merge inventories (e.g. multiple debris exist on same tile merge into one)
     pub fn merge(&mut self, incoming: Inventory) {
         for stack in incoming.stacks {
-            self.add(stack.kind, stack.quantity);
+            self.add(stack.item.as_str(), stack.quantity);
         }
     }
 
@@ -243,13 +213,13 @@ impl Inventory {
         if ordinary_drop {
             for stack in &self.stacks {
                 let surviving = rng.random_range(0..=stack.quantity);
-                cargo.add(stack.kind, surviving);
+                cargo.add(stack.item.as_str(), surviving);
             }
         }
 
         // Hidden inventory is always dropped (inside normal inventory)
         for stack in &self.hidden_stacks {
-            cargo.add(stack.kind, stack.quantity);
+            cargo.add(stack.item.as_str(), stack.quantity);
         }
 
         println!("Surviving cargo : {:#?}", cargo);
@@ -261,73 +231,78 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ItemKind::{RepairKit, Scrap, Spices};
+    use crate::item_catalog::{test_item_catalog, REPAIR_KIT_ID};
 
-    fn contents(inventory: &Inventory) -> Vec<(ItemKind, u32)> {
+    const SCRAP: &str = "item_scrap";
+    const SPICES: &str = "item_spices";
+
+    fn contents(inventory: &Inventory) -> Vec<(&str, u32)> {
         inventory
             .stacks()
             .iter()
-            .map(|s| (s.kind, s.quantity))
+            .map(|stack| (stack.item.as_str(), stack.quantity))
             .collect()
     }
 
     #[test]
     fn transfer_merges_kits_and_leaves_unselected_stock() {
         let mut source = Inventory::default();
-        source.add(RepairKit, 1);
-        source.add(Scrap, 3);
+        source.add(REPAIR_KIT_ID, 1);
+        source.add(SCRAP, 3);
         let mut ship = Inventory::with_capacity(70);
-        ship.add(RepairKit, 1);
-        ship.add_hidden(Scrap, 100);
+        ship.add(REPAIR_KIT_ID, 1);
+        ship.add_hidden(SCRAP, 100);
 
-        let selected = HashMap::from([(RepairKit, 1), (Scrap, 2)]);
-        assert_eq!(source.transfer_to(&mut ship, &selected), Ok(3));
-        assert_eq!(contents(&ship), [(RepairKit, 2), (Scrap, 2)]);
-        assert_eq!(ship.used_weight(), 70);
-        assert_eq!(contents(&source), [(Scrap, 1)]);
+        let items = test_item_catalog();
+        let selected = HashMap::from([(REPAIR_KIT_ID.into(), 1), (SCRAP.into(), 2)]);
+        assert_eq!(source.transfer_to(&mut ship, &selected, &items), Ok(3));
+        assert_eq!(contents(&ship), [(REPAIR_KIT_ID, 2), (SCRAP, 2)]);
+        assert_eq!(ship.used_weight(&items), 70);
+        assert_eq!(contents(&source), [(SCRAP, 1)]);
     }
 
     #[test]
     fn over_capacity_rejects_all_then_exact_fit_succeeds() {
         let mut source = Inventory::default();
-        source.add(Scrap, 5);
+        source.add(SCRAP, 5);
         let mut ship = Inventory::with_capacity(1000);
-        ship.add(Scrap, 97);
+        ship.add(SCRAP, 97);
 
-        let mut selected = HashMap::from([(Scrap, 4)]);
+        let items = test_item_catalog();
+        let mut selected = HashMap::from([(SCRAP.into(), 4)]);
         assert_eq!(
-            source.transfer_to(&mut ship, &selected),
+            source.transfer_to(&mut ship, &selected, &items),
             Err(TransferError::CapacityExceeded {
                 projected_weight: 1010,
                 capacity: 1000
             })
         );
-        assert_eq!(contents(&ship), [(Scrap, 97)]);
-        assert_eq!(contents(&source), [(Scrap, 5)]);
+        assert_eq!(contents(&ship), [(SCRAP, 97)]);
+        assert_eq!(contents(&source), [(SCRAP, 5)]);
 
-        selected.insert(Scrap, 3);
-        assert_eq!(source.transfer_to(&mut ship, &selected), Ok(3));
-        assert_eq!(ship.used_weight(), 1000);
-        assert_eq!(contents(&source), [(Scrap, 2)]);
+        selected.insert(SCRAP.into(), 3);
+        assert_eq!(source.transfer_to(&mut ship, &selected, &items), Ok(3));
+        assert_eq!(ship.used_weight(&items), 1000);
+        assert_eq!(contents(&source), [(SCRAP, 2)]);
     }
 
     #[test]
     fn hidden_stock_cannot_satisfy_a_selection() {
         let mut source = Inventory::default();
-        source.add(Scrap, 5);
-        source.add_hidden(RepairKit, 1);
+        source.add(SCRAP, 5);
+        source.add_hidden(REPAIR_KIT_ID, 1);
         let mut ship = Inventory::default();
 
-        let selected = HashMap::from([(RepairKit, 1), (Scrap, 2)]);
+        let selected = HashMap::from([(REPAIR_KIT_ID.into(), 1), (SCRAP.into(), 2)]);
         assert_eq!(
-            source.transfer_to(&mut ship, &selected),
+            source.transfer_to(&mut ship, &selected, &test_item_catalog()),
             Err(TransferError::InsufficientStock {
-                kind: RepairKit,
+                item: REPAIR_KIT_ID.into(),
                 requested: 1,
                 available: 0
             })
         );
-        assert_eq!(contents(&source), [(Scrap, 5)]);
+        assert_eq!(contents(&source), [(SCRAP, 5)]);
         assert_eq!(source.hidden_stacks[0].quantity, 1);
         assert!(ship.stacks().is_empty());
     }
@@ -335,56 +310,93 @@ mod tests {
     #[test]
     fn zero_quantities_are_a_no_op() {
         let mut source = Inventory::default();
-        source.add(Scrap, 1);
+        source.add(SCRAP, 1);
         let mut ship = Inventory::with_capacity(0);
-        for selected in [HashMap::new(), HashMap::from([(Scrap, 0), (Spices, 0)])] {
-            assert_eq!(source.transfer_to(&mut ship, &selected), Ok(0));
+        let items = test_item_catalog();
+        for selected in [
+            HashMap::new(),
+            HashMap::from([(SCRAP.into(), 0), (SPICES.into(), 0)]),
+        ] {
+            assert_eq!(source.transfer_to(&mut ship, &selected, &items), Ok(0));
         }
-        assert_eq!(contents(&source), [(Scrap, 1)]);
+        assert_eq!(contents(&source), [(SCRAP, 1)]);
         assert!(ship.stacks().is_empty());
+    }
+
+    #[test]
+    fn weightless_cargo_cannot_overflow_the_destination_stack() {
+        let items = test_item_catalog();
+        let item = "item_badge";
+        let mut source = Inventory::default();
+        source.add(item, 1);
+        let mut destination = Inventory::with_capacity(0);
+        destination.add(item, u32::MAX);
+
+        assert_eq!(
+            source.transfer_to(&mut destination, &HashMap::from([(item.into(), 1)]), &items),
+            Err(TransferError::QuantityOverflow { item: item.into() })
+        );
+        assert_eq!(source.quantity(item), 1);
+        assert_eq!(destination.quantity(item), u32::MAX);
+    }
+
+    #[test]
+    fn item_stack_serializes_as_an_id_and_quantity() {
+        let stack = ItemStack {
+            item: "item_coil".into(),
+            quantity: 2,
+        };
+        let serialized = ron::to_string(&stack).unwrap();
+        assert_eq!(serialized, r#"(item:"item_coil",quantity:2)"#);
+        let restored: ItemStack = ron::from_str(&serialized).unwrap();
+        assert_eq!(
+            (restored.item, restored.quantity),
+            (stack.item, stack.quantity)
+        );
     }
 
     #[test]
     fn discard_is_atomic_and_uses_only_real_stock_even_when_over_capacity() {
         let mut cargo = Inventory::with_capacity(10);
-        cargo.add(Scrap, 5);
-        cargo.add(RepairKit, 1);
-        cargo.add_hidden(RepairKit, 3);
-        let mut selected = HashMap::from([(Scrap, 2), (RepairKit, 2)]);
+        cargo.add(SCRAP, 5);
+        cargo.add(REPAIR_KIT_ID, 1);
+        cargo.add_hidden(REPAIR_KIT_ID, 3);
+        let mut selected = HashMap::from([(SCRAP.into(), 2), (REPAIR_KIT_ID.into(), 2)]);
         assert_eq!(
             cargo.discard(&selected),
             Err(TransferError::InsufficientStock {
-                kind: RepairKit,
+                item: REPAIR_KIT_ID.into(),
                 requested: 2,
                 available: 1,
             })
         );
-        assert_eq!(contents(&cargo), [(Scrap, 5), (RepairKit, 1)]);
+        assert_eq!(contents(&cargo), [(SCRAP, 5), (REPAIR_KIT_ID, 1)]);
 
-        selected.insert(RepairKit, 1);
+        selected.insert(REPAIR_KIT_ID.into(), 1);
         assert_eq!(cargo.discard(&selected), Ok(()));
-        assert_eq!(contents(&cargo), [(Scrap, 3)]);
+        assert_eq!(contents(&cargo), [(SCRAP, 3)]);
         assert_eq!(cargo.hidden_stacks[0].quantity, 3);
     }
 
     #[test]
     fn weight_above_u32_max_does_not_wrap() {
         let mut source = Inventory::default();
-        source.add(RepairKit, u32::MAX);
+        source.add(REPAIR_KIT_ID, u32::MAX);
         let weight = u64::from(u32::MAX) * 25;
-        assert_eq!(source.used_weight(), weight);
+        let items = test_item_catalog();
+        assert_eq!(source.used_weight(&items), weight);
 
         let mut ship = Inventory::default();
-        ship.add(Spices, 1);
-        let selected = HashMap::from([(RepairKit, u32::MAX)]);
+        ship.add(SPICES, 1);
+        let selected = HashMap::from([(REPAIR_KIT_ID.into(), u32::MAX)]);
         assert_eq!(
-            source.transfer_to(&mut ship, &selected),
+            source.transfer_to(&mut ship, &selected, &items),
             Err(TransferError::CapacityExceeded {
                 projected_weight: weight + 1,
                 capacity: u32::MAX
             })
         );
-        assert_eq!(contents(&source), [(RepairKit, u32::MAX)]);
-        assert_eq!(contents(&ship), [(Spices, 1)]);
+        assert_eq!(contents(&source), [(REPAIR_KIT_ID, u32::MAX)]);
+        assert_eq!(contents(&ship), [(SPICES, 1)]);
     }
 }

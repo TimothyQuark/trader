@@ -7,6 +7,7 @@ use crate::components::{
     ships::{Player, Ship, ShipStats},
     timers::WaitTimer,
 };
+use crate::item_catalog::ItemCatalog;
 use crate::systems::{
     inventory::CargoDraft,
     map::{Map, MapTileType},
@@ -34,6 +35,7 @@ pub fn player_input(
     game_time: Res<GameTime>, // Game time in turns
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<Map>,
+    items: Res<ItemCatalog>,
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
     debris: Query<(Entity, &Position, &Inventory), (With<Debris>, Without<Ship>)>,
@@ -140,7 +142,7 @@ pub fn player_input(
                     .insert(crate::spawner::debris_appearance(true));
             }
             commands.spawn((
-                CargoDraft::pickup(entity, stock),
+                CargoDraft::pickup(entity, stock, &items),
                 DespawnOnExit(AppState::InventoryMenu),
             ));
             moved = PlayerAction::OpenInventoryMenu;

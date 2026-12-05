@@ -8,8 +8,8 @@ use rand::{distr::weighted::WeightedIndex, RngExt};
 use serde::{de, Deserialize, Deserializer};
 
 use crate::{
-    components::inventory::{ItemKind, ItemStack},
-    item_catalog::ItemCatalog,
+    components::inventory::ItemStack,
+    item_catalog::{ItemCatalog, ItemId},
     ship_chassis::ShipChassisCatalog,
     text::cp437_index,
 };
@@ -58,7 +58,7 @@ fn deserialize_foreground<'de, D: Deserializer<'de>>(deserializer: D) -> Result<
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CargoRoll {
-    pub kind: ItemKind,
+    pub item: ItemId,
     pub chance: f64,
     pub min_quantity: u32,
     pub max_quantity: u32,
@@ -85,11 +85,11 @@ impl SpawnShip {
         let fixed = self
             .visible_stacks
             .iter()
-            .map(|stack| ("visible_stacks", stack.kind, stack.quantity))
+            .map(|stack| ("visible_stacks", &stack.item, stack.quantity))
             .chain(
                 self.hidden_stacks
                     .iter()
-                    .map(|stack| ("hidden_stacks", stack.kind, stack.quantity)),
+                    .map(|stack| ("hidden_stacks", &stack.item, stack.quantity)),
             );
         let rolled = self.cargo_rolls.iter().map(|roll| {
             let quantity = if roll.chance > 0.0 {
@@ -97,21 +97,21 @@ impl SpawnShip {
             } else {
                 0
             };
-            ("cargo_rolls", roll.kind, quantity)
+            ("cargo_rolls", &roll.item, quantity)
         });
-        let mut totals = HashMap::<ItemKind, u32>::new();
-        for (field, kind, quantity) in fixed.chain(rolled) {
-            let item_id = kind.catalog_id();
+        let mut totals = HashMap::<&str, u32>::new();
+        for (field, item, quantity) in fixed.chain(rolled) {
+            let item_id = item.as_str();
             if items.get(item_id).is_none() {
                 problems.push(format!(
                     "ship {id:?}: {field} references unknown item {item_id:?}"
                 ));
             }
-            let total = totals.entry(kind).or_default();
+            let total = totals.entry(item_id).or_default();
             match total.checked_add(quantity) {
                 Some(sum) => *total = sum,
                 None => problems.push(format!(
-                    "ship {id:?}: combined cargo quantity for {kind:?} exceeds {}",
+                    "ship {id:?}: combined cargo quantity for {item_id:?} exceeds {}",
                     u32::MAX
                 )),
             }
@@ -377,9 +377,9 @@ mod tests {
         .unwrap();
         let contents = TABLES.replace(
             "glyph: 'e'",
-            "glyph: 'e', visible_stacks: [(kind: Scrap, quantity: 1)], \
-             hidden_stacks: [(kind: Plastics, quantity: 2)], \
-             cargo_rolls: [(kind: Spices, chance: 0.0, min_quantity: 1, max_quantity: 3)]",
+            "glyph: 'e', visible_stacks: [(item: \"item_scrap\", quantity: 1)], \
+             hidden_stacks: [(item: \"item_plastics\", quantity: 2)], \
+             cargo_rolls: [(item: \"item_spices\", chance: 0.0, min_quantity: 1, max_quantity: 3)]",
         );
         let error = SpawnTables::parse(&contents, &test_catalog(1000), &items).unwrap_err();
         for expected in [
@@ -408,30 +408,30 @@ mod tests {
             (
                 TABLES.replace(
                     "glyph: 'e'",
-                    "glyph: 'e', visible_stacks: [(kind: UnknownItem, quantity: 1)]",
+                    "glyph: 'e', visible_stacks: [(item: \"item_unknown\", quantity: 1)]",
                 ),
-                "UnknownItem",
+                "visible_stacks references unknown item \"item_unknown\"",
             ),
             (
                 TABLES.replace(
                     "glyph: 'e'",
-                    "glyph: 'e', visible_stacks: [(kind: Spices, quantity: 4294967292)], \
-                     hidden_stacks: [(kind: Spices, quantity: 1)], \
-                     cargo_rolls: [(kind: Spices, chance: 0.4, min_quantity: 1, max_quantity: 3)]",
+                    "glyph: 'e', visible_stacks: [(item: \"item_spices\", quantity: 4294967292)], \
+                     hidden_stacks: [(item: \"item_spices\", quantity: 1)], \
+                     cargo_rolls: [(item: \"item_spices\", chance: 0.4, min_quantity: 1, max_quantity: 3)]",
                 ),
-                "combined cargo quantity for Spices exceeds",
+                "combined cargo quantity for \"item_spices\" exceeds",
             ),
             (
                 TABLES.replace(
                     "glyph: 'e'",
-                    "glyph: 'e', cargo_rolls: [(kind: Scrap, chance: 1.1, min_quantity: 1, max_quantity: 2)]",
+                    "glyph: 'e', cargo_rolls: [(item: \"item_scrap\", chance: 1.1, min_quantity: 1, max_quantity: 2)]",
                 ),
                 "cargo_rolls entry 1 chance must be between 0 and 1",
             ),
             (
                 TABLES.replace(
                     "glyph: 'e'",
-                    "glyph: 'e', cargo_rolls: [(kind: Scrap, chance: 0.5, min_quantity: 3, max_quantity: 2)]",
+                    "glyph: 'e', cargo_rolls: [(item: \"item_scrap\", chance: 0.5, min_quantity: 3, max_quantity: 2)]",
                 ),
                 "cargo_rolls entry 1 min_quantity exceeds max_quantity",
             ),

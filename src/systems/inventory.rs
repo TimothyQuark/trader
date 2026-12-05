@@ -4,12 +4,13 @@ use bevy::{input::keyboard::Key, prelude::*};
 
 use crate::{
     components::{
-        inventory::{Debris, Inventory, ItemKind, ItemStack, TransferError},
+        inventory::{Debris, Inventory, ItemStack, TransferError},
         map::Position,
         rendering::MouseTooltip,
         ships::Player,
         timers::WaitTimer,
     },
+    item_catalog::{ItemCatalog, ItemId},
     text::default_textstyle,
     AppState,
 };
@@ -33,19 +34,19 @@ pub struct CargoDraft {
     action: CargoAction,
     rows: Vec<ItemStack>,
     highlighted: usize,
-    selected: HashMap<ItemKind, u32>,
+    selected: HashMap<ItemId, u32>,
     feedback: String,
 }
 
 impl CargoDraft {
-    pub fn pickup(target: Entity, stock: &Inventory) -> Self {
-        Self::new(CargoAction::Pickup(target), stock)
+    pub fn pickup(target: Entity, stock: &Inventory, items: &ItemCatalog) -> Self {
+        Self::new(CargoAction::Pickup(target), stock, items)
     }
 
-    fn new(action: CargoAction, stock: &Inventory) -> Self {
+    fn new(action: CargoAction, stock: &Inventory, items: &ItemCatalog) -> Self {
         let mut rows = stock.stacks().to_vec();
-        rows.sort_by_key(|stack| stack.kind.name());
-        let selected = rows.iter().map(|stack| (stack.kind, 0)).collect();
+        rows.sort_by_key(|stack| items.definition(stack.item.as_str()).name_for(1));
+        let selected = rows.iter().map(|stack| (stack.item.clone(), 0)).collect();
         Self {
             action,
             rows,
@@ -55,24 +56,29 @@ impl CargoDraft {
         }
     }
 
-    fn summary(&self, cargo: &Inventory) -> String {
-        let selected_weight: u64 = self
-            .selected
-            .iter()
-            .map(|(kind, &qty)| u64::from(kind.unit_weight()) * u64::from(qty))
-            .sum();
+    fn summary(&self, cargo: &Inventory, items: &ItemCatalog) -> String {
         let (projected_weight, detail) = match self.action {
             CargoAction::Pickup(_) => {
                 let units: u64 = self.selected.values().map(|&qty| u64::from(qty)).sum();
                 (
-                    cargo.used_weight() + selected_weight,
+                    cargo
+                        .used_weight(items)
+                        .saturating_add(Inventory::selection_weight(&self.selected, items)),
                     format!("Pickup time: {} ticks", units * PICKUP_TICKS_PER_UNIT),
                 )
             }
-            CargoAction::Drop => (
-                cargo.used_weight().saturating_sub(selected_weight),
-                "Dropped items are lost.".to_owned(),
-            ),
+            CargoAction::Drop => {
+                let remaining_weight = cargo
+                    .stacks()
+                    .iter()
+                    .map(|stack| {
+                        let selected = self.selected.get(&stack.item).copied().unwrap_or(0);
+                        let remaining = stack.quantity.saturating_sub(selected);
+                        items.definition(stack.item.as_str()).weight_for(remaining)
+                    })
+                    .fold(0, u64::saturating_add);
+                (remaining_weight, "Dropped items are lost.".to_owned())
+            }
         };
         format!(
             "Projected Storage: {projected_weight} / {}\n{detail}",
@@ -80,23 +86,29 @@ impl CargoDraft {
         )
     }
 
-    fn show_error(&mut self, error: TransferError, stock: &Inventory) {
+    fn show_error(&mut self, error: TransferError, stock: &Inventory, items: &ItemCatalog) {
         self.feedback = match error {
             TransferError::CapacityExceeded {
                 projected_weight,
                 capacity,
             } => format!("Not enough storage: {projected_weight} / {capacity}."),
             TransferError::InsufficientStock {
-                kind,
+                item,
                 requested,
                 available,
             } => {
                 for row in &mut self.rows {
-                    row.quantity = stock.quantity(row.kind);
+                    row.quantity = stock.quantity(row.item.as_str());
                 }
                 format!(
                     "{}: selected {requested}, only {available} available.",
-                    kind.name()
+                    items.definition(item.as_str()).name_for(1)
+                )
+            }
+            TransferError::QuantityOverflow { item } => {
+                format!(
+                    "Too many {} to fit in one stack.",
+                    items.definition(item.as_str()).plural_name
                 )
             }
         };
@@ -112,7 +124,7 @@ pub(crate) enum CargoLabel {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ColumnValue {
-    Stack(fn(&ItemStack) -> String),
+    Stack(fn(&ItemStack, &ItemCatalog) -> String),
     Selected,
 }
 
@@ -126,7 +138,12 @@ struct CargoColumn {
 const ITEM_COLUMN: CargoColumn = CargoColumn {
     heading: "Item",
     fixed_chars: None,
-    value: ColumnValue::Stack(|stack| stack.kind.name().to_owned()),
+    value: ColumnValue::Stack(|stack, items| {
+        items
+            .definition(stack.item.as_str())
+            .name_for(stack.quantity)
+            .to_owned()
+    }),
 };
 
 const CARGO_COLUMNS: &[CargoColumn] = &[
@@ -134,27 +151,42 @@ const CARGO_COLUMNS: &[CargoColumn] = &[
     CargoColumn {
         heading: "Qty.",
         fixed_chars: Some(6),
-        value: ColumnValue::Stack(|stack| stack.quantity.to_string()),
+        value: ColumnValue::Stack(|stack, _| stack.quantity.to_string()),
     },
     CargoColumn {
         heading: "Total ☼",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.total_credits().to_string()),
+        value: ColumnValue::Stack(|stack, items| {
+            items
+                .definition(stack.item.as_str())
+                .base_value_for(stack.quantity)
+                .to_string()
+        }),
     },
     CargoColumn {
         heading: "Total Weight",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.total_weight().to_string()),
+        value: ColumnValue::Stack(|stack, items| stack.total_weight(items).to_string()),
     },
     CargoColumn {
         heading: "☼",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.kind.base_credits().to_string()),
+        value: ColumnValue::Stack(|stack, items| {
+            items
+                .definition(stack.item.as_str())
+                .base_credits
+                .to_string()
+        }),
     },
     CargoColumn {
         heading: "Weight",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.kind.unit_weight().to_string()),
+        value: ColumnValue::Stack(|stack, items| {
+            items
+                .definition(stack.item.as_str())
+                .unit_weight
+                .to_string()
+        }),
     },
 ];
 
@@ -163,7 +195,7 @@ const SELECTION_COLUMNS: &[CargoColumn] = &[
     CargoColumn {
         heading: "Available",
         fixed_chars: None,
-        value: ColumnValue::Stack(|stack| stack.quantity.to_string()),
+        value: ColumnValue::Stack(|stack, _| stack.quantity.to_string()),
     },
     CargoColumn {
         heading: "Selected",
@@ -175,6 +207,7 @@ const SELECTION_COLUMNS: &[CargoColumn] = &[
 pub fn setup_inventory_menu(
     mut commands: Commands,
     assets: Res<AssetServer>,
+    items: Res<ItemCatalog>,
     cargo: Single<&Inventory, With<Player>>,
     drafts: Query<&CargoDraft>,
     state: Res<State<AppState>>,
@@ -244,7 +277,7 @@ pub fn setup_inventory_menu(
                             bar.spawn((Text::new(title), font.clone().with_font_size(24.0)));
                             if let Some(draft) = draft {
                                 bar.spawn((
-                                    Text::new(draft.summary(&cargo)),
+                                    Text::new(draft.summary(&cargo, &items)),
                                     font.clone(),
                                     CargoLabel::Summary,
                                 ));
@@ -253,14 +286,22 @@ pub fn setup_inventory_menu(
                                     Text::new(format!(
                                         "☼{}   Storage Capacity: {} / {}",
                                         cargo.credits,
-                                        cargo.used_weight(),
+                                        cargo.used_weight(&items),
                                         cargo.capacity
                                     )),
                                     font.clone(),
                                 ));
                             }
                         });
-                    spawn_cargo_table(panel, &font, columns, rows, empty_message, draft.is_some());
+                    spawn_cargo_table(
+                        panel,
+                        &font,
+                        columns,
+                        rows,
+                        empty_message,
+                        draft.is_some(),
+                        &items,
+                    );
                     if draft.is_some() {
                         panel.spawn((
                             Text::new(""),
@@ -290,6 +331,7 @@ fn spawn_cargo_table(
     rows: &[ItemStack],
     empty_message: &str,
     selectable: bool,
+    items: &ItemCatalog,
 ) {
     let mut tracks = vec![GridTrack::max_content()]; // Leading pipe
     for column in columns {
@@ -311,7 +353,7 @@ fn spawn_cargo_table(
             ..default()
         })
         .with_children(|table| {
-            spawn_cargo_row(table, font, columns, None, None);
+            spawn_cargo_row(table, font, columns, None, None, items);
             table.spawn((
                 Node {
                     grid_column: GridPlacement::start_end(1, -1),
@@ -327,6 +369,7 @@ fn spawn_cargo_table(
                     columns,
                     Some(stack),
                     selectable.then_some(index),
+                    items,
                 );
             }
             if rows.is_empty() {
@@ -348,6 +391,7 @@ fn spawn_cargo_row(
     columns: &[CargoColumn],
     stack: Option<&ItemStack>,
     selection_row: Option<usize>,
+    items: &ItemCatalog,
 ) {
     let pipe = || (Text::new("|"), font.clone(), TextColor(ACCENT));
     table.spawn(pipe());
@@ -355,7 +399,7 @@ fn spawn_cargo_row(
         let (text, color, layout) = match stack {
             Some(stack) => {
                 let value = match column.value {
-                    ColumnValue::Stack(value) => value(stack),
+                    ColumnValue::Stack(value) => value(stack, items),
                     ColumnValue::Selected => "0".to_owned(),
                 };
                 (value, Color::WHITE, TextLayout::no_wrap())
@@ -385,6 +429,7 @@ pub fn inventory_menu_input(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     characters: Res<ButtonInput<Key>>,
+    items: Res<ItemCatalog>,
     mut drafts: Query<&mut CargoDraft>,
     mut wrecks: Query<(&Position, &mut Inventory), (With<Debris>, Without<Player>)>,
     mut player: Single<(&Position, &mut Inventory, &mut WaitTimer), With<Player>>,
@@ -403,7 +448,7 @@ pub fn inventory_menu_input(
     let Ok(mut draft) = drafts.single_mut() else {
         if keys.just_pressed(KeyCode::KeyD) && *state.get() == AppState::InventoryMenu {
             commands.spawn((
-                CargoDraft::new(CargoAction::Drop, cargo),
+                CargoDraft::new(CargoAction::Drop, cargo, &items),
                 DespawnOnExit(AppState::DropCargo),
             ));
             next_state.set(AppState::DropCargo);
@@ -425,7 +470,7 @@ pub fn inventory_menu_input(
             if confirm {
                 info!("Attempting to pickup {:?}", &draft.selected);
 
-                match stock.transfer_to(cargo, &draft.selected) {
+                match stock.transfer_to(cargo, &draft.selected, &items) {
                     Ok(0) => {
                         info!("Picked up {:?}", &draft.selected);
                         next_state.set(AppState::AwaitingInput);
@@ -443,7 +488,7 @@ pub fn inventory_menu_input(
                     }
                     Err(error) => {
                         warn!("Failed to pickup {:?} because {:?}", &draft.selected, error);
-                        draft.show_error(error, &stock);
+                        draft.show_error(error, &stock, &items);
                     }
                 }
             }
@@ -462,7 +507,7 @@ pub fn inventory_menu_input(
                             "Failed to discard {:?} because {:?}",
                             &draft.selected, error
                         );
-                        draft.show_error(error, cargo);
+                        draft.show_error(error, cargo, &items);
                     }
                 }
             }
@@ -471,28 +516,29 @@ pub fn inventory_menu_input(
     if confirm {
         return;
     }
+    let draft = &mut *draft;
     let Some(stack) = draft.rows.get(draft.highlighted) else {
         return;
     };
-    let (kind, available) = (stack.kind, stack.quantity);
     if keys.just_pressed(KeyCode::ArrowUp) {
         draft.highlighted = draft.highlighted.saturating_sub(1);
     } else if keys.just_pressed(KeyCode::ArrowDown) {
         draft.highlighted = (draft.highlighted + 1).min(draft.rows.len() - 1);
     } else if characters.just_pressed(Key::Character("<".into())) {
         draft.feedback.clear();
-        let qty = draft.selected.get_mut(&kind).unwrap();
+        let qty = draft.selected.get_mut(&stack.item).unwrap();
         *qty = qty.saturating_sub(1);
     } else if characters.just_pressed(Key::Character(">".into())) {
         draft.feedback.clear();
-        let qty = draft.selected.get_mut(&kind).unwrap();
-        if *qty < available {
+        let qty = draft.selected.get_mut(&stack.item).unwrap();
+        if *qty < stack.quantity {
             *qty += 1;
         }
     }
 }
 
 pub fn refresh_cargo_labels(
+    items: Res<ItemCatalog>,
     drafts: Query<&CargoDraft, Changed<CargoDraft>>,
     cargo: Single<&Inventory, With<Player>>,
     mut labels: Query<(&CargoLabel, &mut Text, &mut TextColor)>,
@@ -500,7 +546,7 @@ pub fn refresh_cargo_labels(
     let Ok(draft) = drafts.single() else { return };
     for (label, mut text, mut color) in &mut labels {
         match *label {
-            CargoLabel::Summary => text.0 = draft.summary(&cargo),
+            CargoLabel::Summary => text.0 = draft.summary(&cargo, &items),
             CargoLabel::Feedback => text.0.clone_from(&draft.feedback),
             CargoLabel::Cell { row, value } => {
                 color.set_if_neq(TextColor(if row == draft.highlighted {
@@ -510,8 +556,8 @@ pub fn refresh_cargo_labels(
                 }));
                 let stack = &draft.rows[row];
                 text.set_if_neq(Text::new(match value {
-                    ColumnValue::Stack(format) => format(stack),
-                    ColumnValue::Selected => draft.selected[&stack.kind].to_string(),
+                    ColumnValue::Stack(format) => format(stack, &items),
+                    ColumnValue::Selected => draft.selected[&stack.item].to_string(),
                 }));
             }
         }
@@ -523,6 +569,7 @@ mod tests {
     use super::*;
     use crate::{
         components::{common::GameName, rendering::Renderable},
+        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
         spawner::spawn_debris,
         systems::{
@@ -539,6 +586,9 @@ mod tests {
     };
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
     use std::time::Duration;
+
+    const SCRAP: &str = "item_scrap";
+    const SPICES: &str = "item_spices";
 
     fn tap(app: &mut App, key: KeyCode) {
         app.world_mut()
@@ -575,6 +625,7 @@ mod tests {
             )))
             .insert_resource(map)
             .insert_resource(test_catalog(1000))
+            .insert_resource(test_item_catalog())
             .insert_resource(GameTime { tick: 7 })
             .init_resource::<GameLog>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -622,14 +673,14 @@ mod tests {
             .unwrap();
         let mut cargo = Inventory::with_capacity(1000);
         cargo.credits = 1000;
-        cargo.add(ItemKind::RepairKit, 3);
-        cargo.add(ItemKind::Scrap, 2);
+        cargo.add(REPAIR_KIT_ID, 3);
+        cargo.add(SCRAP, 2);
         world.entity_mut(player).insert(cargo);
 
         let headings = "| Item | Qty. | Total ☼ | Total Weight | ☼ | Weight |";
         for (rows, summary) in [
             (
-                "| Repair Kit | 3 | 300 | 75 | 100 | 25 | | Scrap | 2 | 20 | 20 | 10 | 10 |",
+                "| Repair Kits | 3 | 300 | 75 | 100 | 25 | | Scrap | 2 | 20 | 20 | 10 | 10 |",
                 "☼1000   Storage Capacity: 95 / 1000",
             ),
             (
@@ -688,7 +739,7 @@ mod tests {
 
             // Reopening must read the current real stacks, even in a hold with only hidden cargo.
             let mut hidden_only = Inventory::with_capacity(1000);
-            hidden_only.add_hidden(ItemKind::Spices, 3);
+            hidden_only.add_hidden(SPICES, 3);
             world.entity_mut(player).insert(hidden_only);
         }
 
@@ -711,9 +762,9 @@ mod tests {
             .unwrap();
         let mut cargo = Inventory::with_capacity(1000);
         cargo.credits = 500;
-        cargo.add(ItemKind::Scrap, 3);
-        cargo.add(ItemKind::RepairKit, 1);
-        cargo.add_hidden(ItemKind::Spices, 2);
+        cargo.add(SCRAP, 3);
+        cargo.add(REPAIR_KIT_ID, 1);
+        cargo.add_hidden(SPICES, 2);
         world.entity_mut(player).insert(cargo);
         let pile = drop_scrap(world, 4);
 
@@ -732,7 +783,13 @@ mod tests {
         tap_character(&mut app, "<");
 
         let world = app.world_mut();
-        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 55);
+        assert_eq!(
+            world
+                .get::<Inventory>(player)
+                .unwrap()
+                .used_weight(world.resource::<ItemCatalog>()),
+            55
+        );
         let labels: Vec<_> = world
             .query::<&Text>()
             .iter(world)
@@ -767,7 +824,7 @@ mod tests {
         assert_eq!(world.query::<&CargoDraft>().iter(world).count(), 0);
         let cargo = world.get::<Inventory>(player).unwrap();
         assert_eq!(cargo.stacks().len(), 1);
-        assert_eq!(cargo.quantity(ItemKind::Scrap), 2);
+        assert_eq!(cargo.quantity(SCRAP), 2);
         assert!(world
             .query::<&Text>()
             .iter(world)
@@ -781,7 +838,7 @@ mod tests {
             pile
         );
         let stock = world.get::<Inventory>(pile).unwrap();
-        assert_eq!(stock.quantity(ItemKind::Scrap), 4);
+        assert_eq!(stock.quantity(SCRAP), 4);
         assert_eq!(world.resource::<GameTime>().tick, 7);
         assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 0);
     }
@@ -804,7 +861,13 @@ mod tests {
             .query_filtered::<Entity, With<Player>>()
             .single(world)
             .unwrap();
-        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 50);
+        assert_eq!(
+            world
+                .get::<Inventory>(player)
+                .unwrap()
+                .used_weight(world.resource::<ItemCatalog>()),
+            50
+        );
         assert_eq!(
             world.resource::<State<AppState>>().get(),
             &AppState::InventoryMenu
@@ -838,9 +901,9 @@ mod tests {
     fn pickup_edits_only_the_same_tile_draft() {
         let mut app = menu_app();
         let mut stock = Inventory::default();
-        stock.add(ItemKind::Scrap, 4);
-        stock.add(ItemKind::RepairKit, 2);
-        stock.add_hidden(ItemKind::Spices, 10);
+        stock.add(SCRAP, 4);
+        stock.add(REPAIR_KIT_ID, 2);
+        stock.add_hidden(SPICES, 10);
         let wreck = app
             .world_mut()
             .spawn((Debris, Position { x: 1, y: 0 }, stock))
@@ -867,9 +930,9 @@ mod tests {
         let draft = world.query::<&CargoDraft>().single(world).unwrap();
         assert_eq!(draft.action, CargoAction::Pickup(wreck));
         assert_eq!(draft.rows.len(), 2);
-        assert_eq!(draft.rows[draft.highlighted].kind, ItemKind::RepairKit);
-        assert_eq!(draft.selected[&ItemKind::RepairKit], 2);
-        assert_eq!(draft.selected[&ItemKind::Scrap], 1);
+        assert_eq!(draft.rows[draft.highlighted].item.as_str(), REPAIR_KIT_ID);
+        assert_eq!(draft.selected[REPAIR_KIT_ID], 2);
+        assert_eq!(draft.selected[SCRAP], 1);
         for (label, text, color) in world
             .query::<(&CargoLabel, &Text, &TextColor)>()
             .iter(world)
@@ -908,7 +971,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (
-                cargo.used_weight(),
+                cargo.used_weight(world.resource::<ItemCatalog>()),
                 timer.turns,
                 world.resource::<GameTime>().tick
             ),
@@ -945,7 +1008,7 @@ mod tests {
 
     fn drop_scrap(world: &mut World, units: u32) -> Entity {
         let mut stock = Inventory::default();
-        stock.add(ItemKind::Scrap, units);
+        stock.add(SCRAP, units);
         spawn_debris(&mut world.commands(), 0, 0, stock);
         world.flush();
         world
@@ -965,6 +1028,51 @@ mod tests {
     }
 
     #[test]
+    fn catalog_only_item_can_be_picked_up_and_displayed() {
+        let mut app = menu_app();
+        let item = "item_coil";
+        let mut stock = Inventory::default();
+        stock.add(item, 2);
+        app.world_mut()
+            .spawn((Debris, Position { x: 0, y: 0 }, stock));
+
+        tap(&mut app, KeyCode::KeyG);
+        tap_character(&mut app, ">");
+        tap_character(&mut app, ">");
+        let world = app.world_mut();
+        assert!(world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| { text.0 == "Projected Storage: 84 / 1000\nPickup time: 2 ticks" }));
+        tap(&mut app, KeyCode::Enter);
+        advance_to_player_turn(&mut app);
+        assert_eq!(app.world().resource::<GameTime>().tick, 9);
+
+        tap(&mut app, KeyCode::KeyI);
+        let world = app.world_mut();
+        let cargo = world
+            .query_filtered::<&Inventory, With<Player>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(cargo.quantity(item), 2);
+        let (_, children) = world
+            .query::<(&Node, &Children)>()
+            .iter(world)
+            .find(|(node, _)| node.display == Display::Grid)
+            .unwrap();
+        let cells = children
+            .iter()
+            .filter_map(|child| world.get::<Text>(child))
+            .map(|text| text.0.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            cells.contains("| Alloy Coils | 2 | 80 | 34 | 40 | 17 |"),
+            "{cells}"
+        );
+    }
+
+    #[test]
     fn over_capacity_pickup_can_be_revised_to_an_exact_fit() {
         let mut app = menu_app();
         let world = app.world_mut();
@@ -973,7 +1081,7 @@ mod tests {
             .single(world)
             .unwrap();
         let mut cargo = Inventory::with_capacity(1000);
-        cargo.add(ItemKind::Scrap, 97);
+        cargo.add(SCRAP, 97);
         world.entity_mut(player).insert(cargo);
         let pile = drop_scrap(world, 5);
         tap(&mut app, KeyCode::KeyG);
@@ -986,7 +1094,13 @@ mod tests {
             .query::<&Text>()
             .iter(world)
             .any(|t| t.0.contains("Not enough storage: 1010 / 1000")));
-        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 970);
+        assert_eq!(
+            world
+                .get::<Inventory>(player)
+                .unwrap()
+                .used_weight(world.resource::<ItemCatalog>()),
+            970
+        );
         assert_eq!(
             world.get::<Inventory>(pile).unwrap().stacks()[0].quantity,
             5
@@ -1002,7 +1116,13 @@ mod tests {
         let world = app.world_mut();
         assert_eq!(world.resource::<State<AppState>>().get(), &AppState::RunAI);
         assert_eq!(world.query::<&CargoDraft>().iter(world).count(), 0);
-        assert_eq!(world.get::<Inventory>(player).unwrap().used_weight(), 1000);
+        assert_eq!(
+            world
+                .get::<Inventory>(player)
+                .unwrap()
+                .used_weight(world.resource::<ItemCatalog>()),
+            1000
+        );
         assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 3);
         assert_eq!(
             world.get::<Inventory>(pile).unwrap().stacks()[0].quantity,
@@ -1025,7 +1145,7 @@ mod tests {
         tap_character(&mut app, ">");
         tap_character(&mut app, ">");
         let mut reduced_stock = Inventory::default();
-        reduced_stock.add(ItemKind::Scrap, 1);
+        reduced_stock.add(SCRAP, 1);
         app.world_mut().entity_mut(pile).insert(reduced_stock);
         tap(&mut app, KeyCode::Enter);
         let world = app.world_mut();
@@ -1085,7 +1205,13 @@ mod tests {
                 .query_filtered::<(&Inventory, &WaitTimer), With<Player>>()
                 .single(world)
                 .unwrap();
-            assert_eq!((cargo.used_weight(), timer.turns), (50, 0));
+            assert_eq!(
+                (
+                    cargo.used_weight(world.resource::<ItemCatalog>()),
+                    timer.turns
+                ),
+                (50, 0)
+            );
         }
     }
 }

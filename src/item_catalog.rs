@@ -1,15 +1,41 @@
 use std::{
+    borrow::Borrow,
     collections::{hash_map::Entry, HashMap},
     fs,
     path::Path,
 };
 
 use bevy::prelude::Resource;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{components::inventory::ItemKind, text::cp437_index};
+use crate::text::cp437_index;
 
 pub const ITEMS_PATH: &str = "assets/data/items.ron";
+
+// Must exist because player starting item
+pub const REPAIR_KIT_ID: &str = "item_repair_kit";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ItemId(String);
+
+impl ItemId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for ItemId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for ItemId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +46,7 @@ struct ItemFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemDefinition {
-    pub id: String,
+    pub id: ItemId,
     pub singular_name: String,
     pub plural_name: String,
     pub glyph: char,
@@ -28,8 +54,26 @@ pub struct ItemDefinition {
     pub base_credits: u32,
 }
 
+impl ItemDefinition {
+    pub fn name_for(&self, quantity: u32) -> &str {
+        if quantity == 1 {
+            &self.singular_name
+        } else {
+            &self.plural_name
+        }
+    }
+
+    pub fn weight_for(&self, quantity: u32) -> u64 {
+        u64::from(self.unit_weight) * u64::from(quantity)
+    }
+
+    pub fn base_value_for(&self, quantity: u32) -> u64 {
+        u64::from(self.base_credits) * u64::from(quantity)
+    }
+}
+
 #[derive(Debug, Resource)]
-pub struct ItemCatalog(HashMap<String, ItemDefinition>);
+pub struct ItemCatalog(HashMap<ItemId, ItemDefinition>);
 
 impl ItemCatalog {
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -42,6 +86,12 @@ impl ItemCatalog {
         self.0.get(id)
     }
 
+    /// Gameplay inventories contain item IDs validated at startup or added by game code.
+    pub fn definition(&self, id: &str) -> &ItemDefinition {
+        self.get(id)
+            .unwrap_or_else(|| panic!("missing catalog definition for item {id:?}"))
+    }
+
     pub(crate) fn parse(contents: &str) -> Result<Self, String> {
         let file: ItemFile =
             ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
@@ -49,7 +99,7 @@ impl ItemCatalog {
         let mut items = HashMap::with_capacity(file.items.len());
         let mut problems = Vec::new();
         for (index, definition) in file.items.into_iter().enumerate() {
-            let id = &definition.id;
+            let id = definition.id.as_str();
             if id.trim().is_empty() {
                 problems.push(format!("item entry {} has an empty ID", index + 1));
             } else if id.trim() != id {
@@ -73,14 +123,13 @@ impl ItemCatalog {
                     entry.insert(definition);
                 }
                 Entry::Occupied(entry) => {
-                    problems.push(format!("duplicate item ID {:?}", entry.key()));
+                    problems.push(format!("duplicate item ID {:?}", entry.key().as_str()));
                 }
             }
         }
 
-        let starting_item = ItemKind::RepairKit.catalog_id();
-        if !items.contains_key(starting_item) {
-            problems.push(format!("missing starting loadout item {starting_item:?}"));
+        if !items.contains_key(REPAIR_KIT_ID) {
+            problems.push(format!("missing starting loadout item {REPAIR_KIT_ID:?}"));
         }
 
         if problems.is_empty() {
@@ -109,6 +158,8 @@ mod tests {
                     (id: "item_spices", singular_name: "Spice", plural_name: "Spices", glyph: '~', unit_weight: 1, base_credits: 100),
                     (id: "item_plastics", singular_name: "Plastic", plural_name: "Plastics", glyph: '=', unit_weight: 5, base_credits: 25),
                     (id: "item_repair_kit", singular_name: "Repair Kit", plural_name: "Repair Kits", glyph: '+', unit_weight: 25, base_credits: 100),
+                    (id: "item_coil", singular_name: "Alloy Coil", plural_name: "Alloy Coils", glyph: '@', unit_weight: 17, base_credits: 40),
+                    (id: "item_badge", singular_name: "Badge", plural_name: "Badges", glyph: 'B', unit_weight: 0, base_credits: 0),
                 ],
             )"#,
         )
@@ -172,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn item_catalog_accepts_ids_without_an_item_kind() {
+    fn item_catalog_resolves_arbitrary_ids() {
         let catalog = ItemCatalog::parse(
             r#"(
                 items: [

@@ -7,8 +7,8 @@
             fg: "#FF0000",
             chassis: "chassis_pirate_small",
             cargo_rolls: [
-                (kind: Spices, chance: 0.40, min_quantity: 1, max_quantity: 3),
-                (kind: Plastics, chance: 0.25, min_quantity: 1, max_quantity: 2),
+                (item: "item_spices", chance: 0.40, min_quantity: 1, max_quantity: 3),
+                (item: "item_plastics", chance: 0.25, min_quantity: 1, max_quantity: 2),
             ],
         ),
         (
@@ -18,7 +18,7 @@
             fg: "#FF0000",
             chassis: "chassis_pirate_big",
             visible_stacks: [],
-            hidden_stacks: [(kind: RepairKit, quantity: 1)],
+            hidden_stacks: [(item: "item_repair_kit", quantity: 1)],
             cargo_rolls: [],
         ),
         (
@@ -28,10 +28,10 @@
             fg: "#FF0000",
             chassis: "chassis_pirate_big",
             visible_stacks: [],
-            hidden_stacks: [(kind: RepairKit, quantity: 2)],
+            hidden_stacks: [(item: "item_repair_kit", quantity: 2)],
             cargo_rolls: [
-                (kind: Spices, chance: 0.40, min_quantity: 2, max_quantity: 5),
-                (kind: Plastics, chance: 0.25, min_quantity: 2, max_quantity: 5),
+                (item: "item_spices", chance: 0.40, min_quantity: 2, max_quantity: 5),
+                (item: "item_plastics", chance: 0.25, min_quantity: 2, max_quantity: 5),
             ],
         ),
     ],

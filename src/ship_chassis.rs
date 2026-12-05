@@ -176,6 +176,7 @@ mod tests {
         format!("(chassis: [{player}, {extra_entries}])")
     }
 
+    /// Returns a test catalog, useful for other tests
     pub(crate) fn test_catalog(player_capacity: u32) -> ShipChassisCatalog {
         let player = ENTRY
             .replace("test_chassis", INITIAL_PLAYER_CHASSIS)
@@ -192,7 +193,6 @@ mod tests {
             .replace("cargo_capacity: 75", "cargo_capacity: 120")
             .replace("max_health: 3", "max_health: 8");
 
-        // Return a test catalog, useful for other tests
         ShipChassisCatalog::parse(&format!("(chassis: [{player}, {small}, {big}])")).unwrap()
     }
 

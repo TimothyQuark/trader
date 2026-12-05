@@ -19,7 +19,7 @@ TODO
 | `unit_weight` | Nonnegative integer | Weight per unit. |
 | `base_credits` | Nonnegative integer | Base value in credits per unit. |
 
-Startup checks that spawn cargo references exist in the catalog. For now, inventories still use the existing item kinds and their hardcoded names, weights, and prices.
+Inventories store item IDs and quantities. The catalog supplies their names, weights, and prices. Startup checks that every spawn cargo reference exists in the catalog.
 
 ### Chassis (`ship_chassis.ron` → `chassis`)
 
@@ -66,14 +66,14 @@ These ships use the existing pirate AI. Several ship definitions can share a cha
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | Item identifier: `Scrap`, `Spices`, `Plastics`, or `RepairKit`. Write it without quotes. |
-| `quantity` | Nonnegative number of units. `0` adds nothing. For example, `(kind: RepairKit, quantity: 1)` adds one repair kit. |
+| `item` | Quoted ID from `items.ron`, for example `"item_repair_kit"`.
+| `quantity` | Nonnegative number of units. `0` adds nothing. For example, `(item: "item_repair_kit", quantity: 1)` adds one repair kit. |
 
 #### Cargo rolls (`cargo_rolls`)
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | Item identifier, using the same values as item stacks. |
+| `item` | Quoted item ID, using the same values as item stacks. |
 | `chance` | Probability this roll succeeds, from `0.0` to `1.0`. For example, `0.40` means 40%. |
 | `min_quantity` | Nonnegative minimum quantity on success, inclusive. |
 | `max_quantity` | Maximum quantity on success, inclusive. Must be at least `min_quantity`. |

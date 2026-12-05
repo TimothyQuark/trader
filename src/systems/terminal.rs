@@ -21,6 +21,7 @@ use crate::{
             RightSidebar, RightSidebarLine, TerminalTile, TopSidebar,
         },
     },
+    item_catalog::ItemCatalog,
     resources::RunProgress,
 };
 
@@ -580,6 +581,7 @@ pub fn update_sidebars(
     time: Res<GameTime>,
     mut log: ResMut<GameLog>,
     progress: Res<RunProgress>,
+    items: Res<ItemCatalog>,
     query: Query<(&ShipStats, &GameName, &Inventory), With<Player>>,
 ) {
     // Player info
@@ -608,7 +610,7 @@ pub fn update_sidebars(
             4 => line.push_str(&format!("Flying Speed: {}\n", ship_stats.speed)),
             5 => line.push_str(&format!(
                 "Storage: {}/{}\n",
-                cargo.used_weight(),
+                cargo.used_weight(&items),
                 cargo.capacity
             )),
             6 => *line += "\n",
@@ -650,7 +652,9 @@ pub fn update_sidebars(
 mod tests {
     use super::*;
     use crate::{
-        components::inventory::ItemKind, ship_chassis::test_catalog, systems::player::init_player,
+        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+        ship_chassis::test_catalog,
+        systems::player::init_player,
     };
 
     #[test]
@@ -754,6 +758,7 @@ mod tests {
             .init_resource::<GameLog>()
             .init_resource::<RunProgress>()
             .insert_resource(test_catalog(1000))
+            .insert_resource(test_item_catalog())
             .insert_resource(GameTime { tick: 0 })
             .add_systems(Startup, init_player)
             .add_systems(Update, update_sidebars);
@@ -765,8 +770,8 @@ mod tests {
             .single_mut(world)
             .unwrap();
         *cargo = Inventory::with_capacity(200);
-        cargo.add(ItemKind::Scrap, 3);
-        cargo.add_hidden(ItemKind::RepairKit, 1);
+        cargo.add("item_scrap", 3);
+        cargo.add_hidden(REPAIR_KIT_ID, 1);
         app.update();
         assert_eq!(
             app.world().resource::<Terminal>().right_sidebar_text[5].trim(),
