@@ -31,3 +31,18 @@ Trader is a space roguelike about a lone trading ship exploring procedurally gen
 ### Design pillars and scope
 
 <!-- Describe which qualities the game should prioritize, what belongs in the game, and what is out of scope. -->
+
+### Coding style
+
+Import statements should use the following order:
+std
+external libraries
+super imports
+crate imports
+
+### Tools usage
+
+Use OpenCode’s built-in `grep`, `read`, and `glob` tools for file inspection.
+Use `grep` to locate matches, `read` for surrounding lines, and `glob` to
+find paths. Use shell `grep` or `git grep` only when the built-in tools
+cannot provide the needed behavior. Keep those shell calls separate.
