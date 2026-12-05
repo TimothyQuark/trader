@@ -410,6 +410,7 @@ pub fn inventory_menu_input(
         }
         return;
     };
+
     let confirm = keys.just_pressed(KeyCode::Enter);
     match draft.action {
         CargoAction::Pickup(target) => {
@@ -422,10 +423,17 @@ pub fn inventory_menu_input(
                 return;
             }
             if confirm {
+                info!("Attempting to pickup {:?}", &draft.selected);
+
                 match stock.transfer_to(cargo, &draft.selected) {
-                    Ok(0) => next_state.set(AppState::AwaitingInput),
+                    Ok(0) => {
+                        info!("Picked up {:?}", &draft.selected);
+                        next_state.set(AppState::AwaitingInput);
+                    }
                     Ok(units) => {
                         if stock.stacks().is_empty() {
+                            info!("Picked up {:?}", &draft.selected);
+
                             commands
                                 .entity(target)
                                 .insert(crate::spawner::debris_appearance(true));
@@ -433,15 +441,29 @@ pub fn inventory_menu_input(
                         wait.turns += units * PICKUP_TICKS_PER_UNIT;
                         next_state.set(AppState::RunAI);
                     }
-                    Err(error) => draft.show_error(error, &stock),
+                    Err(error) => {
+                        warn!("Failed to pickup {:?} because {:?}", &draft.selected, error);
+                        draft.show_error(error, &stock);
+                    }
                 }
             }
         }
         CargoAction::Drop => {
             if confirm {
+                info!("Attempting to drop {:?}", &draft.selected);
+
                 match cargo.discard(&draft.selected) {
-                    Ok(()) => next_state.set(AppState::InventoryMenu),
-                    Err(error) => draft.show_error(error, cargo),
+                    Ok(()) => {
+                        info!("Discarded {:?}", &draft.selected);
+                        next_state.set(AppState::InventoryMenu);
+                    }
+                    Err(error) => {
+                        warn!(
+                            "Failed to discard {:?} because {:?}",
+                            &draft.selected, error
+                        );
+                        draft.show_error(error, cargo);
+                    }
                 }
             }
         }

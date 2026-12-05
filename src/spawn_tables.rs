@@ -9,6 +9,7 @@ use serde::{de, Deserialize, Deserializer};
 
 use crate::{
     components::inventory::{ItemKind, ItemStack},
+    item_catalog::ItemCatalog,
     ship_chassis::ShipChassisCatalog,
     text::cp437_index,
 };
@@ -64,7 +65,7 @@ pub struct CargoRoll {
 }
 
 impl SpawnShip {
-    fn validate_cargo(&self, problems: &mut Vec<String>) {
+    fn validate_cargo(&self, items: &ItemCatalog, problems: &mut Vec<String>) {
         let id = &self.id;
         for (index, roll) in self.cargo_rolls.iter().enumerate() {
             let entry = index + 1;
@@ -84,15 +85,28 @@ impl SpawnShip {
         let fixed = self
             .visible_stacks
             .iter()
-            .chain(&self.hidden_stacks)
-            .map(|stack| (stack.kind, stack.quantity));
-        let rolled = self
-            .cargo_rolls
-            .iter()
-            .filter(|roll| roll.chance > 0.0)
-            .map(|roll| (roll.kind, roll.max_quantity));
+            .map(|stack| ("visible_stacks", stack.kind, stack.quantity))
+            .chain(
+                self.hidden_stacks
+                    .iter()
+                    .map(|stack| ("hidden_stacks", stack.kind, stack.quantity)),
+            );
+        let rolled = self.cargo_rolls.iter().map(|roll| {
+            let quantity = if roll.chance > 0.0 {
+                roll.max_quantity
+            } else {
+                0
+            };
+            ("cargo_rolls", roll.kind, quantity)
+        });
         let mut totals = HashMap::<ItemKind, u32>::new();
-        for (kind, quantity) in fixed.chain(rolled) {
+        for (field, kind, quantity) in fixed.chain(rolled) {
+            let item_id = kind.catalog_id();
+            if items.get(item_id).is_none() {
+                problems.push(format!(
+                    "ship {id:?}: {field} references unknown item {item_id:?}"
+                ));
+            }
             let total = totals.entry(kind).or_default();
             match total.checked_add(quantity) {
                 Some(sum) => *total = sum,
@@ -177,13 +191,22 @@ pub struct SpawnTables {
 }
 
 impl SpawnTables {
-    pub fn load(path: &Path, chassis: &ShipChassisCatalog) -> Result<Self, String> {
+    pub fn load(
+        path: &Path,
+        chassis: &ShipChassisCatalog,
+        items: &ItemCatalog,
+    ) -> Result<Self, String> {
         let contents = fs::read_to_string(path)
             .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents, chassis).map_err(|error| format!("{}: {error}", path.display()))
+        Self::parse(&contents, chassis, items)
+            .map_err(|error| format!("{}: {error}", path.display()))
     }
 
-    pub(crate) fn parse(contents: &str, chassis: &ShipChassisCatalog) -> Result<Self, String> {
+    pub(crate) fn parse(
+        contents: &str,
+        chassis: &ShipChassisCatalog,
+        items: &ItemCatalog,
+    ) -> Result<Self, String> {
         let file: SpawnFile =
             ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
 
@@ -205,7 +228,7 @@ impl SpawnTables {
             if chassis.get(&ship.chassis).is_none() {
                 problems.push(format!("ship {id:?}: unknown chassis {:?}", ship.chassis));
             }
-            ship.validate_cargo(&mut problems);
+            ship.validate_cargo(items, &mut problems);
             if ships.insert(id.clone(), ship).is_some() {
                 problems.push(format!("duplicate spawn ship ID {id:?}"));
             }
@@ -268,7 +291,10 @@ impl SpawnTables {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ship_chassis::{test_catalog, SHIP_CHASSIS_PATH};
+    use crate::{
+        item_catalog::{test_item_catalog, ITEMS_PATH},
+        ship_chassis::{test_catalog, SHIP_CHASSIS_PATH},
+    };
     use rand::{distr::Distribution, rngs::StdRng, SeedableRng};
 
     const TABLES: &str = r#"(
@@ -285,16 +311,18 @@ mod tests {
     )"#;
 
     #[test]
-    fn shipped_spawn_tables_match_the_shipped_chassis() {
+    fn shipped_spawn_tables_match_the_shipped_chassis_and_items() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let chassis = ShipChassisCatalog::load(&root.join(SHIP_CHASSIS_PATH)).unwrap();
-        SpawnTables::load(&root.join(SPAWN_TABLES_PATH), &chassis)
+        let items = ItemCatalog::load(&root.join(ITEMS_PATH)).unwrap();
+        SpawnTables::load(&root.join(SPAWN_TABLES_PATH), &chassis, &items)
             .unwrap_or_else(|error| panic!("{error}"));
     }
 
     #[test]
     fn spawn_table_scales_attempts_and_weights_by_depth() {
-        let catalog = SpawnTables::parse(TABLES, &test_catalog(1000)).unwrap();
+        let catalog =
+            SpawnTables::parse(TABLES, &test_catalog(1000), &test_item_catalog()).unwrap();
         let table = catalog.table(EMPTY_SPACE_TABLE);
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -313,7 +341,8 @@ mod tests {
     #[test]
     fn spawn_table_caps_attempts_after_depth_scaling() {
         let capped = TABLES.replace("per_depth: 2)", "per_depth: 2, max_rolls: 2)");
-        let catalog = SpawnTables::parse(&capped, &test_catalog(1000)).unwrap();
+        let catalog =
+            SpawnTables::parse(&capped, &test_catalog(1000), &test_item_catalog()).unwrap();
         let table = catalog.table(EMPTY_SPACE_TABLE);
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -326,12 +355,13 @@ mod tests {
     #[test]
     fn spawn_ship_cargo_lists_can_be_omitted_or_empty() {
         let chassis = test_catalog(1000);
+        let items = test_item_catalog();
         let explicit = TABLES.replace(
             "glyph: 'e'",
             "glyph: 'e', visible_stacks: [], hidden_stacks: [], cargo_rolls: []",
         );
         for contents in [TABLES, &explicit] {
-            let catalog = SpawnTables::parse(contents, &chassis).unwrap();
+            let catalog = SpawnTables::parse(contents, &chassis, &items).unwrap();
             let ship = catalog.ship("escort");
             assert!(ship.visible_stacks.is_empty());
             assert!(ship.hidden_stacks.is_empty());
@@ -340,8 +370,31 @@ mod tests {
     }
 
     #[test]
+    fn spawn_tables_reject_cargo_absent_from_the_item_catalog() {
+        let items = ItemCatalog::parse(
+            r#"(items: [(id: "item_repair_kit", singular_name: "Repair Kit", plural_name: "Repair Kits", glyph: '+', unit_weight: 25, base_credits: 100)])"#,
+        )
+        .unwrap();
+        let contents = TABLES.replace(
+            "glyph: 'e'",
+            "glyph: 'e', visible_stacks: [(kind: Scrap, quantity: 1)], \
+             hidden_stacks: [(kind: Plastics, quantity: 2)], \
+             cargo_rolls: [(kind: Spices, chance: 0.0, min_quantity: 1, max_quantity: 3)]",
+        );
+        let error = SpawnTables::parse(&contents, &test_catalog(1000), &items).unwrap_err();
+        for expected in [
+            "ship \"escort\": visible_stacks references unknown item \"item_scrap\"",
+            "ship \"escort\": hidden_stacks references unknown item \"item_plastics\"",
+            "ship \"escort\": cargo_rolls references unknown item \"item_spices\"",
+        ] {
+            assert!(error.contains(expected), "expected {expected:?} in {error}");
+        }
+    }
+
+    #[test]
     fn spawn_tables_reject_invalid_entries_and_references() {
         let chassis = test_catalog(1000);
+        let items = test_item_catalog();
         for (contents, expected) in [
             (
                 TABLES.replace("chassis_pirate_small", "no_such_chassis"),
@@ -411,7 +464,7 @@ mod tests {
                 "offsat",
             ),
         ] {
-            let error = SpawnTables::parse(&contents, &chassis).unwrap_err();
+            let error = SpawnTables::parse(&contents, &chassis, &items).unwrap_err();
             assert!(error.contains(expected), "expected {expected:?} in {error}");
         }
     }

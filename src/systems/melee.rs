@@ -42,9 +42,9 @@ pub fn melee_combat_system(
 
             info!(
                 "Entity {} ({}) wants to attack target {} ({}) for {} melee damage (pre mitigation)",
-                t_name_clone,
-                entity.index(),
                 a_name.name,
+                entity.index(),
+                t_name_clone,
                 wants_melee.target.index(),
                 ship_stats.melee_dmg
             );
@@ -52,9 +52,9 @@ pub fn melee_combat_system(
             if damage == 0 {
                 info!(
                     "Entity {} ({}) is unable to hurt entity {} ({}) (post mitigation)",
-                    t_name_clone,
-                    entity.index(),
                     a_name.name,
+                    entity.index(),
+                    t_name_clone,
                     wants_melee.target.index()
                 );
                 let s = format!("The {} is unable to damage {}", a_name.name, t_name_clone);
@@ -62,9 +62,9 @@ pub fn melee_combat_system(
             } else {
                 info!(
                     "Entity {} ({}) will hurt entity {} ({}) for {} melee damage (post mitigation)",
-                    t_name_clone,
-                    entity.index(),
                     a_name.name,
+                    entity.index(),
+                    t_name_clone,
                     wants_melee.target.index(),
                     damage
                 );
@@ -80,6 +80,18 @@ pub fn melee_combat_system(
                 );
                 log.new_log(s, time.tick);
             }
+        } else {
+            // Curious if this is ever reached in the game
+
+            let (_, _, t_name) = target_q.get(wants_melee.target).unwrap();
+
+            warn!(
+                "Entity {} ({}) wants to attack {} ({}) but has no health",
+                a_name.name,
+                entity.index(),
+                t_name.name,
+                wants_melee.target.index()
+            );
         }
 
         // Entity no longer wants to melee

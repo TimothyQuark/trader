@@ -228,7 +228,7 @@ fn try_move_player(
     // Check if player is trying to attack a neighboring tile
     for potential_target in map.tile_content[destination_idx].iter() {
         if let Ok(ship_stats) = p_set.p1().get_mut(*potential_target) {
-            info!(
+            trace!(
                 "Player attack has found a target. Entity {} has stats {:?}",
                 potential_target.index(),
                 ship_stats

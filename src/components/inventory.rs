@@ -12,6 +12,16 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    // Bridge the existing inventory enum to the catalog until stacks store item IDs.
+    pub(crate) const fn catalog_id(self) -> &'static str {
+        match self {
+            Self::Scrap => "item_scrap",
+            Self::Spices => "item_spices",
+            Self::Plastics => "item_plastics",
+            Self::RepairKit => "item_repair_kit",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Scrap => "Scrap",
@@ -69,7 +79,7 @@ impl ItemStack {
 
 #[derive(Component, Debug)]
 pub struct Inventory {
-    pub capacity: u32, // Max weight that fits in cargo
+    pub capacity: u32,             // Max weight that fits in cargo
     stacks: Vec<ItemStack>,        // Real inventory that can be used
     hidden_stacks: Vec<ItemStack>, // Hidden inventory, used for guaranteed drops and other systems
 

@@ -217,6 +217,7 @@ mod tests {
             inventory::ItemKind,
             ships::{ShipChassis, ShipStats},
         },
+        item_catalog::test_item_catalog,
         ship_chassis::test_catalog,
     };
 
@@ -247,6 +248,7 @@ mod tests {
                 ],
             )"##,
             &chassis,
+            &test_item_catalog(),
         )
         .unwrap();
         app.insert_resource(chassis)

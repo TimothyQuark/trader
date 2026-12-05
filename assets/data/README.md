@@ -6,7 +6,20 @@ TODO
 
 ## Ship and spawn data
 
-[`ship_chassis.ron`](ship_chassis.ron) defines reusable chassis. [`spawn_tables.ron`](spawn_tables.ron) defines the ships that use them and the tables that spawn those ships. Relaunch the game to apply changes, or run `cargo test shipped_spawn_tables` to validate both files and their references without opening the game.
+[`ship_chassis.ron`](ship_chassis.ron) defines reusable chassis. [`spawn_tables.ron`](spawn_tables.ron) defines the ships that use them and the tables that spawn those ships. [`items.ron`](items.ron) defines the item catalog. Run `cargo test shipped_` to validate these files and their references without opening the game.
+
+### Items (`items.ron` → `items`)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | String | Unique stable item ID, for example `"item_repair_kit"`. The starting loadout requires this ID. |
+| `singular_name` | String | Name for one unit, for example `"Repair Kit"`. |
+| `plural_name` | String | Name for multiple units, for example `"Repair Kits"`. |
+| `glyph` | Character | Single character supported by the game's CP437 tileset, for example `'+'` for a repair kit. |
+| `unit_weight` | Nonnegative integer | Weight per unit. |
+| `base_credits` | Nonnegative integer | Base value in credits per unit. |
+
+Startup checks that spawn cargo references exist in the catalog. For now, inventories still use the existing item kinds and their hardcoded names, weights, and prices.
 
 ### Chassis (`ship_chassis.ron` → `chassis`)
 

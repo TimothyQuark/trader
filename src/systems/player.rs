@@ -23,7 +23,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
     cargo.add(ItemKind::RepairKit, 2);
 
     // Simple way to create an entity and return an id directly inside the function.
-    let _player = commands
+    let player = commands
         .spawn_empty()
         .insert(Player)
         .insert(Ship)
@@ -43,6 +43,8 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
         .insert(HealthTimer { turns: 0 })
         .insert((chassis, stats, cargo))
         .id();
+
+    info!("Player ID: {}", player.index());
 }
 
 #[cfg(test)]

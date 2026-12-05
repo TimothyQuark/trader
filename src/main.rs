@@ -20,6 +20,7 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 mod geometry;
+pub mod item_catalog;
 mod logging;
 pub mod ship_chassis;
 mod spawn_tables;
@@ -27,6 +28,7 @@ mod spawner;
 mod text;
 mod utilities;
 
+use item_catalog::{ItemCatalog, ITEMS_PATH};
 use ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH};
 use spawn_tables::{SpawnTables, SPAWN_TABLES_PATH};
 
@@ -86,6 +88,16 @@ fn main() -> AppExit {
     app.add_plugins((PanicHandlerPlugin, logging::plugin()));
 
     let asset_base = FileAssetReader::get_base_path();
+    let items_path = asset_base.join(ITEMS_PATH);
+    let items = match ItemCatalog::load(&items_path) {
+        Ok(items) => items,
+        Err(error) => {
+            error!("Could not load item catalog: {error}");
+            return AppExit::error();
+        }
+    };
+    info!(path = %items_path.display(), "Loaded item catalog");
+
     let chassis = match ShipChassisCatalog::load(&asset_base.join(SHIP_CHASSIS_PATH)) {
         Ok(chassis) => chassis,
         Err(error) => {
@@ -93,20 +105,22 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let spawn_tables = match SpawnTables::load(&asset_base.join(SPAWN_TABLES_PATH), &chassis) {
-        Ok(spawn_tables) => spawn_tables,
-        Err(error) => {
-            error!("Could not load spawn tables: {error}");
-            return AppExit::error();
-        }
-    };
+    let spawn_tables =
+        match SpawnTables::load(&asset_base.join(SPAWN_TABLES_PATH), &chassis, &items) {
+            Ok(spawn_tables) => spawn_tables,
+            Err(error) => {
+                error!("Could not load spawn tables: {error}");
+                return AppExit::error();
+            }
+        };
 
     // Terminal resource
     let terminal = Terminal::default();
     let (screen_width, screen_height) = terminal.get_screen_dim();
 
     // App Builder.
-    app.insert_resource(chassis)
+    app.insert_resource(items)
+        .insert_resource(chassis)
         .insert_resource(spawn_tables)
         .add_plugins(
             DefaultPlugins
