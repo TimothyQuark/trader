@@ -6,7 +6,11 @@ use bevy::prelude::*;
 use crate::components::common::DeleteOnNewLevel;
 use crate::components::{map::Position, ships::Player};
 use crate::resources::RunProgress;
-use crate::systems::map::Map;
+use crate::systems::{
+    map::{Map, MapTileType},
+    terminal::GameLog,
+    time::GameTime,
+};
 use crate::AppState;
 
 // mod empty_room;
@@ -26,6 +30,8 @@ pub fn build_new_map(
     mut player_query: Query<&mut Position, With<Player>>,
     d_query: Query<Entity, With<DeleteOnNewLevel>>, // Entities to delete
     mut progress: ResMut<RunProgress>,
+    game_time: Res<GameTime>,
+    mut game_log: ResMut<GameLog>,
 ) {
     // First, delete all entities that do not carry over to new levels
     for entity in d_query.iter() {
@@ -59,6 +65,17 @@ pub fn build_new_map(
 
     // This will rewrite the previous map resource
     let mut new_map = result.get_map();
+    let star_count = new_map
+        .tiles
+        .iter()
+        .filter(|tile| matches!(tile, MapTileType::Star(_)))
+        .count();
+    if star_count == 3 {
+        game_log.new_log(
+            "Sensors detect a rare triple-star system!".to_string(),
+            game_time.tick,
+        );
+    }
     new_map.populate_blocked();
     new_map.bake_starlight();
     commands.insert_resource(new_map);
