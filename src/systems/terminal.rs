@@ -614,7 +614,7 @@ pub fn update_sidebars(
             7 => line.push_str(&format!("Armor: {}\n", ship_stats.armor)),
             8 => line.push_str(&format!(
                 "Shields: {}/{}\n",
-                ship_stats.curr_shields, ship_stats.curr_shields
+                ship_stats.curr_shields, ship_stats.max_shields
             )), // TODO: Show as fraction
             9 => line.push_str(&format!("Gatling Firerate: {}\n", ship_stats.melee_speed)),
             10 => line.push_str(&format!("Gatling Damage: {}\n", ship_stats.melee_dmg)),

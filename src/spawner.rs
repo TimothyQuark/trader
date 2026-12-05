@@ -77,11 +77,7 @@ fn spawn_region(
     let distribution = table.distribution(map_depth);
     let mut spawn_points = HashMap::with_capacity(num_spawns);
     for _ in 0..num_spawns {
-        let array_index = if areas.len() == 1 {
-            0usize
-        } else {
-            (rng.random_range(1..areas.len()) - 1) as usize
-        };
+        let array_index = rng.random_range(0..areas.len());
 
         let map_idx = areas[array_index];
         let entry = &table.entries[distribution.sample(&mut rng)];
