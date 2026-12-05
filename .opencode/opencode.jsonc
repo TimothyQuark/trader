@@ -33,6 +33,7 @@
     {"action": "shell", "resource": "git log *", "effect": "allow"},
     {"action": "shell", "resource": "git show *", "effect": "allow"},
     {"action": "shell", "resource": "git branch *", "effect": "allow"},
+    {"action": "shell", "resource": "git lf-files *", "effect": "allow"},
     {"action": "shell", "resource": "ls *", "effect": "allow"},
     {"action": "shell", "resource": "echo *", "effect": "allow"},
     {"action": "shell", "resource": "cat *", "effect": "allow"},
@@ -43,6 +44,8 @@
     {"action": "shell", "resource": "sort *", "effect": "allow"},
     {"action": "shell", "resource": "wc *", "effect": "allow"},
     {"action": "grep", "resource": "*", "effect": "allow" }, // Built in grep is allowed
+    { "action": "external_directory", "resource": "$HOME/.cargo/registry/src/*", "effect": "allow" },
+    { "action": "read", "resource": "$HOME/.cargo/registry/src/*", "effect": "allow" },
 
     // Explicitly allow webfetch for these websites
     {"action": "webfetch", "resource": "https://docs.rs/*", "effect": "allow"},
@@ -52,11 +55,12 @@
     {"action": "shell", "resource": "echo *>", "effect": "ask"},
     {"action": "shell", "resource": "find * -delete*", "effect": "ask"},
     {"action": "shell", "resource": "grep *", "effect": "ask"}, // Shell grep should ask
-
+    {"action": "shell", "resource": "sed *", "effect": "ask"}, // sed should ask because of in place edit
 
     // Explicit deny
     {"action": "shell", "resource": "git push *", "effect": "deny"},
     {"action": "shell", "resource": "git commit *", "effect": "deny"},
+    { "action": "edit", "resource": "$HOME/.cargo/registry/src/*", "effect": "deny" }, // AI no business writing here
   ],
 
   // --------------------------------------------------
