@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use bevy::color::palettes::basic;
 use bevy::color::palettes::css;
 
 use rand::{distr::Distribution, rngs::StdRng};
@@ -143,7 +142,7 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &S
         .insert(Position { x, y })
         .insert(Renderable {
             glyph: ship.glyph,
-            fg: basic::RED.into(),
+            fg: ship.fg,
             bg: None,
             render_order: 2,
         })
@@ -226,11 +225,12 @@ mod tests {
         let mut app = App::new();
         let chassis = test_catalog(1000);
         let tables = SpawnTables::parse(
-            r#"(
+            r##"(
                 ships: [
                     (id: "escort", name: "Test Escort", glyph: 'e', chassis: "chassis_pirate_small"),
                     (
                         id: "raider", name: "Test Raider", glyph: 'r', chassis: "chassis_pirate_big",
+                        fg: "#00FF00",
                         visible_stacks: [(kind: Scrap, quantity: 2)],
                         hidden_stacks: [(kind: RepairKit, quantity: 3)],
                         cargo_rolls: [
@@ -245,7 +245,7 @@ mod tests {
                     (id: "second_room", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
                       entries: [(target: Ship("raider"), weight: 1)]),
                 ],
-            )"#,
+            )"##,
             &chassis,
         )
         .unwrap();
@@ -278,8 +278,10 @@ mod tests {
         let mut ships: Vec<_> = pirates.iter(world).collect();
         ships.sort_by_key(|(position, ..)| position.x);
         assert_eq!(ships.len(), 2);
-        let (_, _, _, _, _, escort_cargo) = ships[0];
-        let (_, _, _, _, _, raider_cargo) = ships[1];
+        let (_, _, escort_renderable, _, _, escort_cargo) = ships[0];
+        let (_, _, raider_renderable, _, _, raider_cargo) = ships[1];
+        assert_eq!(escort_renderable.fg, Color::srgb(1.0, 0.0, 0.0));
+        assert_eq!(raider_renderable.fg, Color::srgb(0.0, 1.0, 0.0));
         assert!(escort_cargo.stacks().is_empty());
         assert_eq!(raider_cargo.quantity(ItemKind::Scrap), 2);
         assert_eq!(raider_cargo.quantity(ItemKind::RepairKit), 0);
@@ -300,6 +302,8 @@ mod tests {
             assert_eq!((position.x, position.y), (x, 1));
             assert_eq!(name.name, expected_name);
             assert_eq!(renderable.glyph, glyph);
+            assert_eq!(renderable.bg, None);
+            assert_eq!(renderable.render_order, 2);
             assert_eq!(chassis.0, id);
             assert_eq!((stats.curr_health, stats.max_health), (health, health));
             assert_eq!(cargo.capacity, capacity);

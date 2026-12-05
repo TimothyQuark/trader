@@ -1,8 +1,11 @@
 use std::{collections::HashMap, fs, path::Path};
 
-use bevy::prelude::Resource;
+use bevy::{
+    color::{Color, Srgba},
+    prelude::Resource,
+};
 use rand::{distr::weighted::WeightedIndex, RngExt};
-use serde::Deserialize;
+use serde::{de, Deserialize, Deserializer};
 
 use crate::{
     components::inventory::{ItemKind, ItemStack},
@@ -26,6 +29,11 @@ pub struct SpawnShip {
     id: String,
     pub name: String,
     pub glyph: char,
+    #[serde(
+        default = "default_ship_foreground",
+        deserialize_with = "deserialize_foreground"
+    )]
+    pub fg: Color,
     pub chassis: String,
     #[serde(default)]
     pub visible_stacks: Vec<ItemStack>,
@@ -33,6 +41,17 @@ pub struct SpawnShip {
     pub hidden_stacks: Vec<ItemStack>,
     #[serde(default)]
     pub cargo_rolls: Vec<CargoRoll>,
+}
+
+fn default_ship_foreground() -> Color {
+    Srgba::RED.into()
+}
+
+fn deserialize_foreground<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+    let hex = String::deserialize(deserializer)?;
+    Srgba::hex(&hex).map(Color::from).map_err(|error| {
+        de::Error::custom(format!("invalid foreground color (fg) {hex:?}: {error}"))
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -329,6 +348,10 @@ mod tests {
                 "unknown chassis \"no_such_chassis\"",
             ),
             (TABLES.replace("'e'", "'🚀'"), "unsupported glyph"),
+            (
+                TABLES.replace("glyph: 'e'", "glyph: 'e', fg: \"not-a-color\""),
+                "invalid foreground color (fg)",
+            ),
             (
                 TABLES.replace(
                     "glyph: 'e'",
