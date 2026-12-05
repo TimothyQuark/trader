@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+  # Bevy's debug symbols and incremental artifacts take up substantial runner disk space.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build-and-test:
+    name: Build and test (${{ matrix.name || matrix.os }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-2025
+          - os: macos-15
+          - name: Fedora 44
+            os: ubuntu-24.04
+            container: registry.fedoraproject.org/fedora:44
+
+    steps:
+      - name: Install Fedora dependencies
+        if: matrix.container
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            ca-certificates git-core rustup gcc-c++ pkgconf-pkg-config \
+            libX11-devel alsa-lib-devel systemd-devel wayland-devel \
+            libxkbcommon-devel libxkbcommon-x11
+          rustup-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal
+
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux' && !matrix.container
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config libasound2-dev libudev-dev libx11-dev \
+            libxkbcommon-x11-0 libwayland-dev libxkbcommon-dev
+
+      - name: Build game
+        run: cargo build --locked
+
+      - name: Run tests
+        run: cargo test --locked
+
+  pr-checks:
+    name: PR checks
+    runs-on: ubuntu-24.04
+    needs: build-and-test
+    if: always()
+    steps:
+      - name: Require all builds and tests to pass
+        env:
+          MATRIX_RESULT: ${{ needs.build-and-test.result }}
+        run: test "$MATRIX_RESULT" = success
