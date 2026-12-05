@@ -62,6 +62,10 @@ Moving toward an adjacent ship attacks it instead of moving. This works in all e
 | `Enter` | Permanently discard the selected cargo and return to **Ship Cargo**. |
 | `Esc` | Return to **Ship Cargo** without discarding anything. |
 
+## Testing a specific map
+
+Run `TRADER_NEXT_MAP=graveyard cargo run` to make every level from depth 2 onward a ship graveyard. Use `empty_space` to force regular star systems instead. Depth 1 is always a regular star system.
+
 ## Logs
 
 This game saves log files in the standard locations for debugging purposes.

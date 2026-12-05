@@ -1,11 +1,14 @@
 //! Generates replacement maps and places the player and encounters on each new level.
 
+use std::env;
+
 use bevy::prelude::*;
+use rand::RngExt;
 
 // use rand::rngs::SmallRng;
 // use rand::{Rng, SeedableRng};
 
-use self::empty_space::EmptySpaceBuilder;
+use self::{empty_space::EmptySpaceBuilder, graveyard::GraveyardBuilder};
 use crate::{
     components::{common::DeleteOnNewLevel, map::Position, ships::Player},
     resources::RunProgress,
@@ -20,9 +23,41 @@ use crate::{
 };
 
 mod empty_space;
+mod graveyard;
 
 mod common;
 // use common::apply_room_to_map;
+
+#[derive(Clone, Copy)]
+enum MapKind {
+    EmptySpace,
+    Graveyard,
+}
+
+/// Map choice for development, applied to every level after the opening level.
+#[derive(Resource)]
+pub(crate) struct MapOverride(MapKind);
+
+/// Reads the optional map override once at startup.
+pub(crate) fn configure_map_override(app: &mut App) {
+    const KEY: &str = "TRADER_NEXT_MAP";
+    let kind = match env::var(KEY) {
+        Ok(value) => match value.as_str() {
+            "empty_space" => MapKind::EmptySpace,
+            "graveyard" => MapKind::Graveyard,
+            _ => {
+                warn!("{KEY} must be empty_space or graveyard; ignoring {value:?}");
+                return;
+            }
+        },
+        Err(env::VarError::NotPresent) => return,
+        Err(error) => {
+            warn!("Could not read {KEY}: {error}");
+            return;
+        }
+    };
+    app.insert_resource(MapOverride(kind));
+}
 
 /// Clears level-local entities, installs the generated map, and resumes the turn loop.
 pub fn build_new_map(
@@ -36,6 +71,7 @@ pub fn build_new_map(
     mut game_log: ResMut<GameLog>,
     chassis: Res<ShipChassisCatalog>,
     spawn_tables: Res<SpawnTables>,
+    map_override: Option<Res<MapOverride>>,
 ) {
     // First, delete all entities that do not carry over to new levels
     for entity in d_query.iter() {
@@ -50,22 +86,20 @@ pub fn build_new_map(
 
     info!("----- Building new map level at depth {} -----", new_depth);
 
-    // If 0 included, empty room can spawn
-    // let rng = rng_gen.gen_range(0..=1);
-    let rng = 0;
-    let mut result: Box<dyn MapBuilder>;
-
-    match rng {
-        // 0 so rng will never select this builder
-        0 => {
-            result = Box::new(EmptySpaceBuilder::new(new_depth));
-            result.build_map();
-        }
-
-        _ => {
-            panic!("Undefined map builder selected: {}", rng);
-        }
-    }
+    let kind = if new_depth == 1 {
+        MapKind::EmptySpace
+    } else if let Some(map_override) = map_override {
+        map_override.0
+    } else if rand::rng().random_bool(0.25) {
+        MapKind::Graveyard
+    } else {
+        MapKind::EmptySpace
+    };
+    let mut result: Box<dyn MapBuilder> = match kind {
+        MapKind::EmptySpace => Box::new(EmptySpaceBuilder::new(new_depth)),
+        MapKind::Graveyard => Box::new(GraveyardBuilder::new()),
+    };
+    result.build_map();
 
     // This will rewrite the previous map resource
     let mut new_map = result.get_map();
@@ -94,8 +128,7 @@ pub fn build_new_map(
     // Spawn entities on the map
     result.spawn_entities(&mut commands, &chassis, &spawn_tables);
 
-    // depth is incremented when the map has finished building
-    progress.depth += 1;
+    progress.depth = new_depth;
 
     // Change Game State to IncrementTime. Should be last thing to occur in system
     next_state.set(AppState::IncrementTime);
@@ -114,4 +147,74 @@ pub trait MapBuilder {
     fn get_starting_position(&self) -> Position;
     // fn get_snapshot_history(&self) -> Vec<Map>;
     // fn take_snapshot(&mut self);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::state::app::StatesPlugin;
+
+    use super::*;
+    use crate::{components::inventory::Debris, item_catalog::test_item_catalog, ship_chassis};
+
+    #[test]
+    fn map_override_applies_to_every_level_after_depth_one() {
+        let mut app = App::new();
+        let chassis = ship_chassis::test_catalog(100);
+        let tables = SpawnTables::parse(
+            "(ships: [], tables: [(id: \"empty_space\", attempts: \
+             (min: 0, max: 0, offset: 0, per_depth: 0), entries: [(target: Nothing, weight: 1)])])",
+            &chassis,
+            &test_item_catalog(),
+        )
+        .unwrap();
+        app.add_plugins(StatesPlugin)
+            .insert_resource(chassis)
+            .insert_resource(tables)
+            .init_resource::<RunProgress>()
+            .init_resource::<GameLog>()
+            .insert_resource(GameTime { tick: 0 })
+            .insert_resource(MapOverride(MapKind::Graveyard))
+            .insert_state(AppState::NewGame)
+            .add_systems(OnEnter(AppState::NewGame), build_new_map)
+            .add_systems(OnEnter(AppState::NextLevel), build_new_map);
+        let player = app
+            .world_mut()
+            .spawn((Player, Position { x: 0, y: 0 }))
+            .id();
+        app.update();
+
+        assert_eq!(app.world().resource::<RunProgress>().depth, 1);
+        assert!(app.world().contains_resource::<MapOverride>());
+        let first_map = app.world().resource::<Map>();
+        assert!(first_map
+            .tiles
+            .iter()
+            .any(|tile| matches!(tile, MapTileType::Star(_))));
+
+        for depth in 2..=4 {
+            app.update(); // Apply the previous level's transition to IncrementTime.
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::NextLevel);
+            app.update();
+
+            let world = app.world_mut();
+            assert_eq!(world.resource::<RunProgress>().depth, depth);
+            assert!(world.contains_resource::<MapOverride>());
+            assert_eq!(
+                world.get::<Position>(player),
+                Some(&Position { x: 1, y: 12 })
+            );
+            assert!(!world
+                .resource::<Map>()
+                .tiles
+                .iter()
+                .any(|tile| matches!(tile, MapTileType::Star(_))));
+            assert!(world
+                .query_filtered::<Entity, With<Debris>>()
+                .iter(world)
+                .next()
+                .is_some());
+        }
+    }
 }

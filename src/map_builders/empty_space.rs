@@ -21,7 +21,8 @@ use crate::{
 const STAR_ORBIT_RADIUS: i32 = 2; // Distance stars orbit from map center
 const INNER_PLANET_GAP: i32 = 3; // Min. Distance betwen star orbit and inner planets
 
-/// Builds an open-space level and populates it from the spawn table for its depth.
+/// Open space level, with a chance to spawn asteroids and pirates
+/// Player always spawns bottom left, keep this map very generic
 pub struct EmptySpaceBuilder {
     map: Map,
     starting_position: Position,
@@ -67,7 +68,7 @@ impl MapBuilder for EmptySpaceBuilder {
 }
 
 impl EmptySpaceBuilder {
-    pub fn new(new_depth: i32) -> Self {
+    pub(super) fn new(new_depth: i32) -> Self {
         EmptySpaceBuilder {
             map: Map::new(40, 24),
             starting_position: Position { x: 0, y: 0 },
@@ -120,7 +121,7 @@ impl EmptySpaceBuilder {
                         let asteroid_idx = rng.random_range(0..self.map.total_tiles());
                         let candidate = self.map.tiles[asteroid_idx as usize];
                         if candidate == MapTileType::Space {
-                            self.map.tiles[asteroid_idx as usize] = MapTileType::Asteroid;
+                            self.map.tiles[asteroid_idx as usize] = MapTileType::Asteroids;
                             break 'outer;
                         } else {
                             tries += 1;

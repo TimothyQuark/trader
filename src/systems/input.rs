@@ -21,7 +21,7 @@ use crate::{
 };
 
 const MOVE_REPEAT_DELAY_SECS: f64 = 0.25; // Delay before repeat move active
-const MOVE_REPEAT_INTERVAL_SECS: f64 = 0.2; // Interval between repeat move actions
+const MOVE_REPEAT_INTERVAL_SECS: f64 = 0.1; // Interval between repeat move actions
 
 /// Tracks which arrow is repeating and when the next move can be attempted.
 pub(crate) struct MovementRepeat {
@@ -290,7 +290,7 @@ fn try_enter_location(
         | MapTileType::Planet
         | MapTileType::Star(_)
         | MapTileType::Moon
-        | MapTileType::Asteroid => {}
+        | MapTileType::Asteroids => {}
     }
 
     log.new_log("You cannot enter here".to_string(), game_time.tick);

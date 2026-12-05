@@ -219,7 +219,7 @@ fn show_tiletype(
         MapTileType::Planet => "Planet",
         MapTileType::Star(_) => "Star",
         MapTileType::Moon => "Moon",
-        MapTileType::Asteroid => "Asteroid",
+        MapTileType::Asteroids => "Asteroids", // Plural!
     };
 
     spawn_tooltip(commands, assets, text, world_coords);

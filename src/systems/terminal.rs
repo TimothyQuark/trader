@@ -501,7 +501,7 @@ pub fn render_terminal(
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
                     terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
-                MapTileType::Asteroid => {
+                MapTileType::Asteroids => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
@@ -660,7 +660,7 @@ mod tests {
         map.tiles.copy_from_slice(&[
             MapTileType::Star(5800),
             MapTileType::Space,
-            MapTileType::Asteroid,
+            MapTileType::Asteroids,
             MapTileType::Planet,
             MapTileType::Wormhole,
         ]);

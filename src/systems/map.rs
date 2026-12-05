@@ -19,7 +19,7 @@ pub enum MapTileType {
     Planet,      // Planet entity. Non blocker
     Star(u32),   // Star with a temperature in Kelvin. Blocker
     Moon,        // Moons orbit planets. Non blocker
-    Asteroid,    // Space debris. Blocker
+    Asteroids,   // Space debris. Blocker
 }
 
 /// The current level's terrain and per-tile data, stored in row-major order.
@@ -118,7 +118,7 @@ impl Map {
                         | MapTileType::Planet
                         | MapTileType::Star(_)
                         | MapTileType::Moon
-                        | MapTileType::Asteroid
+                        | MapTileType::Asteroids
                 ) {
                     continue;
                 }
@@ -154,7 +154,7 @@ impl Map {
                 MapTileType::Planet => {}
                 MapTileType::Star(_) => blocked = true,
                 MapTileType::Moon => {}
-                MapTileType::Asteroid => blocked = true,
+                MapTileType::Asteroids => blocked = true,
             }
             self.blocked_tiles[i] = blocked;
         }
@@ -258,7 +258,7 @@ mod tests {
         let mut map = Map::new(max_radius as u32 + 2, 1);
         map.tiles.fill(MapTileType::Space);
         map.tiles[0] = MapTileType::Star(5800);
-        map.tiles[2] = MapTileType::Asteroid;
+        map.tiles[2] = MapTileType::Asteroids;
         map.tiles[4] = MapTileType::Planet;
         map.tiles[5] = MapTileType::Wall;
         map.bake_starlight();

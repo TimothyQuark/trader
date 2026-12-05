@@ -23,7 +23,7 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 
 use crate::{
     item_catalog::{ItemCatalog, ITEMS_PATH},
-    map_builders::build_new_map,
+    map_builders::{build_new_map, configure_map_override},
     resources::RunProgress,
     ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
     spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
@@ -91,6 +91,7 @@ fn main() -> AppExit {
     // Keep Bevy's panic handler and logger first so catalog failures are logged
     // even if the window or renderer cannot be initialized.
     app.add_plugins((PanicHandlerPlugin, logging::plugin()));
+    configure_map_override(&mut app);
 
     let asset_base = FileAssetReader::get_base_path();
     let items_path = asset_base.join(ITEMS_PATH);
