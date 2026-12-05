@@ -14,16 +14,19 @@ https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-u
 
 // use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
-use bevy::prelude::*;
+use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
 // use bevy_inspector_egui::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 mod geometry;
 mod logging;
+pub mod ship_chassis;
 mod spawner;
 mod text;
 mod utilities;
+
+use ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH};
 
 mod resources;
 use resources::RunProgress;
@@ -73,23 +76,43 @@ pub enum AppState {
     DropCargo,
 }
 
-fn main() {
+fn main() -> AppExit {
+    let mut app = App::new();
+    // Keep Bevy's panic handler and logger first so catalog failures are logged
+    // even if the window or renderer cannot be initialized.
+    app.add_plugins((PanicHandlerPlugin, logging::plugin()));
+
+    let chassis_path = FileAssetReader::get_base_path().join(SHIP_CHASSIS_PATH);
+    let chassis = match ShipChassisCatalog::load(&chassis_path) {
+        Ok(chassis) => chassis,
+        Err(error) => {
+            error!("Could not load ship chassis catalog: {error}");
+            return AppExit::error();
+        }
+    };
+
     // Terminal resource
     let terminal = Terminal::default();
     let (screen_width, screen_height) = terminal.get_screen_dim();
 
     // App Builder.
-    App::new()
+    app.insert_resource(chassis)
         // Window example: https://github.com/bevyengine/bevy/blob/v0.17.2/examples/window/window_settings.rs
-        .add_plugins(DefaultPlugins.set(logging::plugin()).set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Space Trader".to_string(),
-                resolution: (screen_width as u32, screen_height as u32).into(),
-                resizable: false,
-                ..Default::default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .build()
+                .disable::<PanicHandlerPlugin>()
+                .disable::<LogPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Space Trader".to_string(),
+                        resolution: (screen_width as u32, screen_height as u32).into(),
+                        resizable: false,
+                        ..Default::default()
+                    }),
+                    ..default()
+                }),
+        )
         // Resources
         .insert_resource(ClearColor(Color::BLACK)) // App bg color.
         .insert_resource(terminal)
@@ -142,5 +165,5 @@ fn main() {
             delete_the_dead.run_if(in_state(AppState::DeleteDead)),
         )
         .add_systems(Update, regen_health.run_if(in_state(AppState::RunTimers)))
-        .run();
+        .run()
 }

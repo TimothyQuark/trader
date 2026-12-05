@@ -5574,6 +5574,8 @@ dependencies = [
  "directories",
  "pathfinding",
  "rand",
+ "ron",
+ "serde",
  "time",
 ]
 
