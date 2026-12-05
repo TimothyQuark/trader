@@ -13,7 +13,7 @@ use crate::{
         rendering::{MainCamera, MouseTooltip, Renderable},
         ships::{Player, ShipStats},
     },
-    text::{FONT_PATH, FONT_SIZE},
+    text::default_textstyle,
     utilities::convert_cursor_to_world_coords,
     AppState,
 };
@@ -164,7 +164,7 @@ pub fn map_tooltip(
 fn show_entity_info(
     entity: Entity,
     commands: &mut Commands,
-    assets: &Res<AssetServer>,
+    assets: &AssetServer,
     query: &Query<(&Position, Option<&ShipStats>, &GameName, Option<&Player>), With<Renderable>>,
     world_coords: Vec2,
     multi_entities: bool, // If more than 1 entity, add extra info line
@@ -199,40 +199,13 @@ fn show_entity_info(
         lines.push("(Click for more Info)".to_string());
     }
 
-    let tooltip_text = lines.join("\n");
-
-    // Shift the tooltip so it isn't directly over the entity
-    let x = world_coords.x + 10.0;
-    let y = world_coords.y + 10.0;
-
-    // Load font
-    let font = assets.load(FONT_PATH);
-
-    // Spawn Mousetooltip entity
-    commands
-        .spawn((
-            Text2d::new(tooltip_text),
-            TextFont {
-                font: font.into(),
-                font_size: FontSize::Px(FONT_SIZE),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Transform {
-                translation: Vec3::new(x, y, TEXT_LAYER),
-                scale: Vec3::ONE,
-                ..Default::default()
-            },
-            bevy::sprite::Anchor::CENTER_LEFT,
-        ))
-        .insert(MouseTooltip)
-        .insert(Name::new("MouseTooltip"));
+    spawn_tooltip(commands, assets, lines.join("\n"), world_coords);
 }
 
 /// Labels terrain beside the cursor, omitting plain space and walls.
 fn show_tiletype(
     commands: &mut Commands,
-    assets: &Res<AssetServer>,
+    assets: &AssetServer,
     tile: MapTileType,
     world_coords: Vec2,
 ) {
@@ -249,30 +222,26 @@ fn show_tiletype(
         MapTileType::Asteroid => "Asteroid",
     };
 
-    // Shift the tooltip so it isn't directly over the entity
+    spawn_tooltip(commands, assets, text, world_coords);
+}
+
+/// Draws a tooltip with the default text style, offset beside the cursor.
+fn spawn_tooltip(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    text: impl Into<String>,
+    world_coords: Vec2,
+) {
     let x = world_coords.x + 10.0;
     let y = world_coords.y + 10.0;
 
-    // Load font
-    let font = assets.load(FONT_PATH);
-
-    // Spawn Mousetooltip entity
-    commands
-        .spawn((
-            Text2d::new(text),
-            TextFont {
-                font: font.into(),
-                font_size: FontSize::Px(FONT_SIZE),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Transform {
-                translation: Vec3::new(x, y, TEXT_LAYER),
-                scale: Vec3::ONE,
-                ..Default::default()
-            },
-            bevy::sprite::Anchor::CENTER_LEFT,
-        ))
-        .insert(MouseTooltip)
-        .insert(Name::new("MouseTooltip"));
+    commands.spawn((
+        Text2d::new(text),
+        default_textstyle(assets),
+        TextColor(Color::WHITE),
+        Transform::from_xyz(x, y, TEXT_LAYER),
+        bevy::sprite::Anchor::CENTER_LEFT,
+        MouseTooltip,
+        Name::new("MouseTooltip"),
+    ));
 }

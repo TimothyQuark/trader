@@ -220,7 +220,7 @@ pub fn setup_inventory_menu(
 ) {
     // Hover updates pause in this state, so clear the tooltip from the last map frame.
     commands.despawn_all::<With<MouseTooltip>>();
-    let font = default_textstyle(assets)
+    let font = default_textstyle(&assets)
         .with_font_size(TABLE_FONT_SIZE)
         .with_font_smoothing(FontSmoothing::None);
     let draft = drafts.single().ok();

@@ -10,7 +10,7 @@ pub const FONT_SIZE: f32 = 14.0;
 // pub struct DefaultFont(pub Handle<Font>);
 
 /// Returns the default font and size for game text.
-pub fn default_textstyle(assets: Res<AssetServer>) -> TextFont {
+pub fn default_textstyle(assets: &AssetServer) -> TextFont {
     let font = assets.load(FONT_PATH);
     TextFont {
         font: font.into(),
