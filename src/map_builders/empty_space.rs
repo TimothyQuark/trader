@@ -39,6 +39,8 @@ impl MapBuilder for EmptySpaceBuilder {
         let mut rng = StdRng::from_rng(&mut rand::rng());
         let star_count = star_count_for_roll(rng.random_range(0..1000));
 
+        info!(star_count);
+
         self.build(&mut rng, star_count);
     }
 
@@ -195,7 +197,6 @@ mod tests {
 
     #[test]
     fn star_count_roll_has_exact_odds() {
-
         // Explicit check for star count probabilities
         let mut outcomes = [0; 3];
         for roll in 0..1000 {

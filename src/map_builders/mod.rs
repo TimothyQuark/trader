@@ -65,6 +65,8 @@ pub fn build_new_map(
 
     // This will rewrite the previous map resource
     let mut new_map = result.get_map();
+
+    // Special log entry for easter egg
     let star_count = new_map
         .tiles
         .iter()
