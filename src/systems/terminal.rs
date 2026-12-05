@@ -653,12 +653,13 @@ mod tests {
 
     #[test]
     fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
-        let mut map = Map::new(4, 1);
+        let mut map = Map::new(5, 1);
         map.tiles.copy_from_slice(&[
             MapTileType::Star(5800),
             MapTileType::Space,
             MapTileType::Asteroid,
             MapTileType::Planet,
+            MapTileType::Wormhole,
         ]);
         map.bake_starlight();
         let starlight = map.starlight_color(1);
@@ -683,7 +684,7 @@ mod tests {
         let unlit_tile = world
             .spawn((
                 Sprite::default(),
-                TerminalTile { idx: lit_idx + 1 },
+                TerminalTile { idx: lit_idx + 3 },
                 BackgroundTile,
             ))
             .id();
@@ -712,6 +713,7 @@ mod tests {
         let map = app.world().resource::<Map>();
         for (map_idx, terminal_idx, glyph, foreground) in [
             (0, lit_idx - 1, '$', css::YELLOW),
+            (2, lit_idx + 1, 'A', css::SILVER),
             (3, lit_idx + 2, 'O', css::SEA_GREEN),
         ] {
             let background = map.starlight_color(map_idx);
