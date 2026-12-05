@@ -1,5 +1,6 @@
-use crate::AppState;
 use bevy::{picking::hover::Hovered, prelude::*, ui::Pressed, ui_widgets::Button};
+
+use crate::AppState;
 
 // Marker component for menu entities
 #[derive(Component)]

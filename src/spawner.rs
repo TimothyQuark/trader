@@ -1,25 +1,22 @@
 use std::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy::{color::palettes::css, prelude::*};
+use rand::{distr::Distribution, rngs::StdRng, RngExt, SeedableRng};
 
-use bevy::color::palettes::css;
-
-use rand::{distr::Distribution, rngs::StdRng};
-use rand::{RngExt, SeedableRng};
-
-use crate::components::common::DeleteOnNewLevel;
-use crate::components::timers::WaitTimer;
-use crate::components::{
-    common::GameName,
-    inventory::{Debris, Inventory},
-    map::{BlockTile, Position},
-    rendering::Renderable,
-    ships::{Pirate, Ship},
+use crate::{
+    components::{
+        common::{DeleteOnNewLevel, GameName},
+        inventory::{Debris, Inventory},
+        map::{BlockTile, Position},
+        rendering::Renderable,
+        ships::{Pirate, Ship},
+        timers::WaitTimer,
+    },
+    geometry::Rect,
+    ship_chassis::ShipChassisCatalog,
+    spawn_tables::{SpawnShip, SpawnTable, SpawnTables, SpawnTarget},
+    systems::map::{Map, MapTileType},
 };
-use crate::geometry::Rect;
-use crate::ship_chassis::ShipChassisCatalog;
-use crate::spawn_tables::{SpawnShip, SpawnTable, SpawnTables, SpawnTarget};
-use crate::systems::map::{Map, MapTileType};
 
 /// Spawn a room, including attached entities
 pub fn spawn_room(

@@ -3,22 +3,21 @@ use bevy::prelude::*;
 // use rand::rngs::SmallRng;
 // use rand::{Rng, SeedableRng};
 
-use crate::components::common::DeleteOnNewLevel;
-use crate::components::{map::Position, ships::Player};
-use crate::resources::RunProgress;
-use crate::ship_chassis::ShipChassisCatalog;
-use crate::spawn_tables::SpawnTables;
-use crate::systems::{
-    map::{Map, MapTileType},
-    terminal::GameLog,
-    time::GameTime,
+use self::empty_space::EmptySpaceBuilder;
+use crate::{
+    components::{common::DeleteOnNewLevel, map::Position, ships::Player},
+    resources::RunProgress,
+    ship_chassis::ShipChassisCatalog,
+    spawn_tables::SpawnTables,
+    systems::{
+        map::{Map, MapTileType},
+        terminal::GameLog,
+        time::GameTime,
+    },
+    AppState,
 };
-use crate::AppState;
 
-// mod empty_room;
-// use empty_room::EmptyRoomBuilder;
 mod empty_space;
-use empty_space::EmptySpaceBuilder;
 
 mod common;
 // use common::apply_room_to_map;

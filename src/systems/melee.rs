@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
         combat::{SufferDamage, WantsToMelee},
@@ -8,8 +9,6 @@ use crate::{
     },
     AppState,
 };
-
-use super::{terminal::GameLog, time::GameTime};
 
 // TODO: Add With statements to ensure safety of Queries
 /// System responsible for melee combat (i.e. gatling gun fire which only reaches 1 square)\

@@ -1,8 +1,7 @@
 use bevy::prelude::*;
+use rand::{rngs::StdRng, SeedableRng};
 
-use rand::rngs::StdRng;
-use rand::SeedableRng;
-
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
         combat::SufferDamage,
@@ -14,8 +13,6 @@ use crate::{
     spawner::spawn_debris,
     AppState,
 };
-
-use super::{terminal::GameLog, time::GameTime};
 
 /// System for calculating damage. Checks if an entity has
 /// any of the damage components attached to it, and then processes

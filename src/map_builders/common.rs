@@ -1,6 +1,7 @@
-use crate::geometry::Rect;
-use crate::systems::map::Map;
-use crate::systems::map::MapTileType;
+use crate::{
+    geometry::Rect,
+    systems::map::{Map, MapTileType},
+};
 
 /// Cut a rectangle of empty space
 pub fn apply_room_to_map(map: &mut Map, room: &Rect) {

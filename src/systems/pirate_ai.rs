@@ -1,17 +1,16 @@
 use bevy::prelude::*;
-
 use pathfinding::prelude::astar;
 
-use crate::components::{
-    combat::WantsToMelee,
-    map::Position,
-    ships::{Pirate, Player, ShipStats},
-    timers::WaitTimer,
+use super::{map::Map, time::GameTime};
+use crate::{
+    components::{
+        combat::WantsToMelee,
+        map::Position,
+        ships::{Pirate, Player, ShipStats},
+        timers::WaitTimer,
+    },
+    AppState,
 };
-use crate::systems::map::Map;
-use crate::AppState;
-
-use super::time::GameTime;
 
 /// System responsible for pirate behaviour\
 /// Transitions to next AppState when finished

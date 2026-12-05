@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
         ships::{Player, ShipStats},
@@ -7,8 +8,6 @@ use crate::{
     },
     AppState,
 };
-
-use super::{terminal::GameLog, time::GameTime};
 
 /// System which queries all Entities with HealthRegen, and regenerates their health if the timer
 /// has reached zero. /

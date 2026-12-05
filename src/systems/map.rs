@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
 // Starlight constants

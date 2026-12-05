@@ -19,6 +19,31 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
+use crate::{
+    item_catalog::{ItemCatalog, ITEMS_PATH},
+    map_builders::build_new_map,
+    resources::RunProgress,
+    ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
+    spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
+    systems::{
+        camera::init_camera,
+        damage_system::{damage_system, delete_the_dead},
+        hover_tooltip::{map_tooltip, run_map_tooltip},
+        // debugging::debug_states,
+        input::player_input,
+        inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
+        main_menu::{button_system, cleanup_menu, setup_main_menu},
+        map::init_map,
+        map_indexing::map_indexing,
+        melee::melee_combat_system,
+        pirate_ai::pirate_ai,
+        player::init_player,
+        regen::regen_health,
+        terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
+        time::{increment_time, GameTime},
+    },
+};
+
 mod geometry;
 pub mod item_catalog;
 mod logging;
@@ -28,36 +53,13 @@ mod spawner;
 mod text;
 mod utilities;
 
-use item_catalog::{ItemCatalog, ITEMS_PATH};
-use ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH};
-use spawn_tables::{SpawnTables, SPAWN_TABLES_PATH};
-
 mod resources;
-use resources::RunProgress;
 
 mod map_builders;
-use map_builders::build_new_map;
 
 pub mod components;
 
 mod systems;
-use systems::{
-    camera::init_camera,
-    damage_system::{damage_system, delete_the_dead},
-    hover_tooltip::{map_tooltip, run_map_tooltip},
-    // debugging::debug_states,
-    input::player_input,
-    inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
-    main_menu::{button_system, cleanup_menu, setup_main_menu},
-    map::init_map,
-    map_indexing::map_indexing,
-    melee::melee_combat_system,
-    pirate_ai::pirate_ai,
-    player::init_player,
-    regen::regen_health,
-    terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
-    time::{increment_time, GameTime},
-};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, States, Default)]
 // #[derive(Debug, Clone, Eq, PartialEq, Hash, Reflect, Resource, Default, InspectorOptions)]

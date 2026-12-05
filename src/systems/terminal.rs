@@ -1,28 +1,23 @@
-use bevy::color::palettes::css;
-use bevy::prelude::*;
-use bevy::sprite::Anchor;
+use bevy::{color::palettes::css, prelude::*, sprite::Anchor};
 
 use super::{
     map::{wall_glyph, Map, MapTileType},
     time::GameTime,
 };
-use crate::components::{
-    map::Position,
-    ships::{Player, ShipStats},
-};
-use crate::text::char_to_cp437;
-use crate::text::default_textstyle;
 use crate::{
     components::{
         common::GameName,
         inventory::Inventory,
+        map::Position,
         rendering::{
             BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable,
             RightSidebar, RightSidebarLine, TerminalTile, TopSidebar,
         },
+        ships::{Player, ShipStats},
     },
     item_catalog::ItemCatalog,
     resources::RunProgress,
+    text::{char_to_cp437, default_textstyle},
 };
 
 // Layer order for different entities. Tiles at the back, text at the front

@@ -290,12 +290,13 @@ impl SpawnTables {
 
 #[cfg(test)]
 mod tests {
+    use rand::{distr::Distribution, rngs::StdRng, SeedableRng};
+
     use super::*;
     use crate::{
         item_catalog::{test_item_catalog, ITEMS_PATH},
         ship_chassis::{test_catalog, SHIP_CHASSIS_PATH},
     };
-    use rand::{distr::Distribution, rngs::StdRng, SeedableRng};
 
     const TABLES: &str = r#"(
         ships: [

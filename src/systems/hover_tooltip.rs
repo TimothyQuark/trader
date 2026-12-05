@@ -1,6 +1,9 @@
-use bevy::color::palettes::css;
-use bevy::prelude::*;
+use bevy::{color::palettes::css, prelude::*};
 
+use super::{
+    map::{Map, MapTileType},
+    terminal::{Terminal, TEXT_LAYER},
+};
 use crate::{
     components::{
         common::GameName,
@@ -11,11 +14,6 @@ use crate::{
     text::{FONT_PATH, FONT_SIZE},
     utilities::convert_cursor_to_world_coords,
     AppState,
-};
-
-use super::{
-    map::{Map, MapTileType},
-    terminal::{Terminal, TEXT_LAYER},
 };
 
 /// Map Tooltip should only run if AppState is not in another game menu

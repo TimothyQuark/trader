@@ -1,14 +1,16 @@
 use bevy::prelude::*;
 
-use crate::components::{
-    common::GameName,
-    map::Position,
-    rendering::Renderable,
-    ships::{Player, Ship},
-    timers::{HealthTimer, WaitTimer},
+use crate::{
+    components::{
+        common::GameName,
+        map::Position,
+        rendering::Renderable,
+        ships::{Player, Ship},
+        timers::{HealthTimer, WaitTimer},
+    },
+    item_catalog::REPAIR_KIT_ID,
+    ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
 };
-use crate::item_catalog::REPAIR_KIT_ID;
-use crate::ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS};
 
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {

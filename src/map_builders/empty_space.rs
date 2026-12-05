@@ -1,19 +1,20 @@
 use std::f64::consts::TAU;
 
 use bevy::prelude::*;
-
 use rand::{
     distr::weighted::WeightedIndex, prelude::*, rngs::StdRng, seq::IteratorRandom, RngExt,
     SeedableRng,
 };
 
-use super::{common::apply_room_to_map, Map, MapBuilder};
-use crate::components::map::Position;
-use crate::geometry::Rect;
-use crate::ship_chassis::ShipChassisCatalog;
-use crate::spawn_tables::{SpawnTables, EMPTY_SPACE_TABLE};
-use crate::spawner::spawn_room;
-use crate::systems::map::MapTileType;
+use super::{common::apply_room_to_map, MapBuilder};
+use crate::{
+    components::map::Position,
+    geometry::Rect,
+    ship_chassis::ShipChassisCatalog,
+    spawn_tables::{SpawnTables, EMPTY_SPACE_TABLE},
+    spawner::spawn_room,
+    systems::map::{Map, MapTileType},
+};
 
 const STAR_ORBIT_RADIUS: i32 = 2; // Distance stars orbit from map center
 const INNER_PLANET_GAP: i32 = 3; // Min. Distance betwen star orbit and inner planets

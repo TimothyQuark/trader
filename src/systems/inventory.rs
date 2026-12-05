@@ -566,6 +566,10 @@ pub fn refresh_cargo_labels(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+
     use super::*;
     use crate::{
         components::{common::GameName, rendering::Renderable},
@@ -584,8 +588,6 @@ mod tests {
             time::{increment_time, GameTime},
         },
     };
-    use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
-    use std::time::Duration;
 
     const SCRAP: &str = "item_scrap";
     const SPICES: &str = "item_spices";
