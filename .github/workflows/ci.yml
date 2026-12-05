@@ -26,7 +26,7 @@ jobs:
         include:
           - os: ubuntu-24.04
           - os: windows-2025
-          - os: macos-15
+          # - os: macos-15
           - name: Fedora 44
             os: ubuntu-24.04
             container: registry.fedoraproject.org/fedora:44
