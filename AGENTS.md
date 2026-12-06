@@ -40,6 +40,11 @@ external libraries
 super imports
 crate imports
 
+Avoid using magic numbers: instead use constants, either at the top of the file or in the function itself, that make it clear what
+a variable is supposed to represent, e.g.
+`const MIN_PLAYER_DISTANCE: u32 = 5;`
+`const AMBUSH_DELAY_TICKS: RangeInclusive<u64> = 24..=40;`
+
 ### Tools usage
 
 Use OpenCode’s built-in `grep`, `read`, and `glob` tools for file inspection.
