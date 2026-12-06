@@ -77,7 +77,7 @@ impl Map {
             starlight: vec![Vec3::ZERO; (width * height) as usize],
             tile_content: vec![Vec::new(); (width * height) as usize],
         };
-        warn!("New Map created (still need to add as a resource)");
+        warn!("New Map created with dimensions {}x{}", width, height);
 
         map
     }

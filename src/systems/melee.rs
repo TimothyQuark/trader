@@ -21,7 +21,7 @@ pub fn melee_combat_system(
     attack_q: Query<(Entity, &WantsToMelee, &ShipStats, &GameName)>,
     mut target_q: Query<(&ShipStats, Option<&mut SufferDamage>, &GameName), With<Ship>>,
 ) {
-    info!("---------- Melee Combat running ----------");
+    debug!("---------- Melee Combat running ----------");
 
     // Note that because of how the systems are run, dead units can still attack.
     // This is kind of thematic, as if a ship shoots a gun, then the bullets will still travel
@@ -35,8 +35,6 @@ pub fn melee_combat_system(
 
             // You can only get components that are in the Query
             let (t_status, _, t_name) = target_q.get(wants_melee.target).unwrap();
-
-            let damage = i32::max(0, ship_stats.melee_dmg as i32 - t_status.armor as i32);
             let t_name_clone = t_name.name.clone();
 
             info!(
@@ -47,6 +45,8 @@ pub fn melee_combat_system(
                 wants_melee.target.index(),
                 ship_stats.melee_dmg
             );
+
+            let damage = i32::max(0, ship_stats.melee_dmg as i32 - t_status.armor as i32);
 
             if damage == 0 {
                 info!(
@@ -59,20 +59,25 @@ pub fn melee_combat_system(
                 let s = format!("The {} is unable to damage {}", a_name.name, t_name_clone);
                 log.new_log(s, time.tick);
             } else {
-                info!(
-                    "Entity {} ({}) will hurt entity {} ({}) for {} melee damage (post mitigation)",
+                // damage_system and the effects of SufferDamage are info logged, this is rarely interesting
+                debug!(
+                    "Entity {} ({}) will hurt entity {} ({}) ({}/{}) for {} melee damage (post mitigation)",
                     a_name.name,
                     entity.index(),
                     t_name_clone,
                     wants_melee.target.index(),
-                    damage
+                    t_status.curr_health,
+                    t_status.max_health,
+                    damage,
                 );
+
                 SufferDamage::new_damage(
                     &mut commands,
                     &mut target_q,
                     wants_melee.target,
                     damage as u32,
                 );
+
                 let s = format!(
                     "The {} shoots {} for {} damage",
                     a_name.name, t_name_clone, damage
@@ -80,7 +85,7 @@ pub fn melee_combat_system(
                 log.new_log(s, time.tick);
             }
         } else {
-            // Curious if this is ever reached in the game
+            // Curious if ghost attacks are ever queued
 
             let (_, _, t_name) = target_q.get(wants_melee.target).unwrap();
 

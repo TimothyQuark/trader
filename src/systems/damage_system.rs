@@ -22,15 +22,21 @@ pub fn damage_system(
     mut next_state: ResMut<NextState<AppState>>,
     mut query: Query<(Entity, &mut ShipStats, &SufferDamage)>,
 ) {
-    info!("---------- Damage System running! ----------");
+    debug!("---------- Damage System running! ----------");
 
     for (entity, mut ship_stats, suffer) in query.iter_mut() {
+
+        let old_health = ship_stats.curr_health;
         ship_stats.curr_health -= suffer.sum_dmg() as i32;
 
         info!(
-            "Entity {} has taken {} damage",
+            "Entity {} has taken {} damage ({}/{}) -> ({}/{})",
             entity.index(),
-            suffer.sum_dmg()
+            suffer.sum_dmg(),
+            old_health,
+            ship_stats.max_health,
+            ship_stats.curr_health,
+            ship_stats.max_health
         );
 
         // Entity has now taken damage, remove component
@@ -63,7 +69,7 @@ pub fn delete_the_dead(
     // Other systems will check if this Option exists, and if it does, then the system skips them.
     // When a turn is done, this system will then despawn all dead entities
 
-    info!("---------- Deleting the Dead! ----------");
+    debug!("---------- Deleting the Dead! ----------");
 
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
@@ -75,7 +81,7 @@ pub fn delete_the_dead(
 
         if player.is_some() {
             if ship_stats.curr_health < 1 {
-                warn!("The player has died! Game over");
+                error!("The player has died! Game over");
                 let s = format!("You have died! Game Over");
                 log.new_log(s, time.tick);
                 next_state.set(AppState::GameOver);
@@ -93,7 +99,7 @@ pub fn delete_the_dead(
         log.new_log(format!("The {} has died", name.name), time.tick);
 
         commands.entity(entity).despawn();
-        info!("{} (entity {}) despawned", name.name, entity.index());
+        info!("{} (entity {}) has died", name.name, entity.index());
     }
 
     // Transition to next state, IncrementTime

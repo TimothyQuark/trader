@@ -21,7 +21,9 @@ pub fn increment_time(
 ) {
     // Increment game time
     time.tick += 1;
-    warn!("----------- GameTime: {} ----------", time.tick);
+
+    // This is probably the most import log message in game, since it separates turns to see what happened
+    warn!("---------------------------------------- GameTime: {} ----------------------------------------", time.tick);
 
     // println!("Increment Time running");
 
