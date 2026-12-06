@@ -48,6 +48,7 @@ use crate::{
     },
 };
 
+mod catalog_file;
 pub mod faction_catalog;
 mod geometry;
 pub mod item_catalog;

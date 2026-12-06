@@ -258,33 +258,49 @@ mod tests {
         let chassis = test_catalog(1000);
 
         let tables = SpawnTables::parse(
-            r##"(
-                ships: [
-                    (id: "escort", name: "Test Escort", glyph: 'e', chassis: "chassis_pirate_small",
-                     faction: "traders"),
-                    (
-                        id: "raider", name: "Test Raider", glyph: 'r', chassis: "chassis_pirate_big",
-                        faction: "pirates", ai: PursueHostiles,
-                        fg: "#00FF00",
-                        visible_stacks: [(item: "item_scrap", quantity: 2)],
-                        hidden_stacks: [(item: "item_repair_kit", quantity: 3)],
-                        cargo_rolls: [
-                            (item: "item_coil", chance: 1.0, min_quantity: 4, max_quantity: 4),
-                            (item: "item_plastics", chance: 0.0, min_quantity: 5, max_quantity: 5),
-                        ],
-                    ),
-                ],
-                tables: [
-                    (id: "empty_space", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
-                      entries: [(target: Ship("escort"), weight: 1)]),
-                    (id: "second_room", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
-                      entries: [(target: Ship("raider"), weight: 1)]),
-                    (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0),
-                      entries: [(target: Ship("escort"), weight: 1)]),
-                    (id: "graveyard", attempts: (min: 0, max: 0, offset: 0, per_depth: 0),
-                      entries: [(target: Nothing, weight: 1)]),
-                ],
-            )"##,
+            r##"
+                [[ships]]
+                id = "escort"
+                name = "Test Escort"
+                glyph = "e"
+                chassis = "chassis_pirate_small"
+                faction = "traders"
+
+                [[ships]]
+                id = "raider"
+                name = "Test Raider"
+                glyph = "r"
+                chassis = "chassis_pirate_big"
+                faction = "pirates"
+                ai = "PursueHostiles"
+                fg = "#00FF00"
+                visible_stacks = [{ item = "item_scrap", quantity = 2 }]
+                hidden_stacks = [{ item = "item_repair_kit", quantity = 3 }]
+                cargo_rolls = [
+                    { item = "item_coil", chance = 1.0, min_quantity = 4, max_quantity = 4 },
+                    { item = "item_plastics", chance = 0.0, min_quantity = 5, max_quantity = 5 },
+                ]
+
+                [[tables]]
+                id = "empty_space"
+                attempts = { min = 1, max = 1, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "ship", id = "escort" }, weight = 1 }]
+
+                [[tables]]
+                id = "second_room"
+                attempts = { min = 1, max = 1, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "ship", id = "raider" }, weight = 1 }]
+
+                [[tables]]
+                id = "graveyard_ambush"
+                attempts = { min = 2, max = 3, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "ship", id = "escort" }, weight = 1 }]
+
+                [[tables]]
+                id = "graveyard"
+                attempts = { min = 0, max = 0, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "nothing" }, weight = 1 }]
+            "##,
             &chassis,
             &test_item_catalog(),
             &test_faction_catalog(),

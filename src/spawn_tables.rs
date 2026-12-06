@@ -1,6 +1,6 @@
 //! Loads encounter tables and ship templates, then computes spawn odds by map depth.
 
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, path::Path};
 
 use bevy::{
     color::{Color, Srgba},
@@ -10,6 +10,7 @@ use rand::{distr::weighted::WeightedIndex, RngExt};
 use serde::{de, Deserialize, Deserializer};
 
 use crate::{
+    catalog_file,
     components::{
         inventory::ItemStack,
         ships::{Faction, ShipAi},
@@ -20,7 +21,7 @@ use crate::{
     text::cp437_index,
 };
 
-pub const SPAWN_TABLES_PATH: &str = "assets/data/spawn_tables.ron";
+pub const SPAWN_TABLES_PATH: &str = "assets/data/spawn_tables.toml";
 pub const EMPTY_SPACE_TABLE: &str = "empty_space";
 pub(crate) const GRAVEYARD_TABLE: &str = "graveyard";
 pub(crate) const GRAVEYARD_AMBUSH_TABLE: &str = "graveyard_ambush";
@@ -135,6 +136,12 @@ impl SpawnShip {
 
 /// Result of a spawn roll: a named ship template, debris, or an empty tile.
 #[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum SpawnTarget {
     Ship(String),
     Debris,
@@ -211,17 +218,16 @@ pub struct SpawnTables {
 }
 
 impl SpawnTables {
-    /// Reads the RON definitions and checks references against the loaded catalogs.
+    /// Reads the TOML definitions and checks references against the loaded catalogs.
     pub fn load(
         path: &Path,
         chassis: &ShipChassisCatalog,
         items: &ItemCatalog,
         factions: &FactionCatalog,
     ) -> Result<Self, String> {
-        let contents = fs::read_to_string(path)
-            .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents, chassis, items, factions)
-            .map_err(|error| format!("{}: {error}", path.display()))
+        catalog_file::load(path, |contents| {
+            Self::parse(contents, chassis, items, factions)
+        })
     }
 
     /// Decodes the file and collects validation errors across ships and tables.
@@ -231,8 +237,7 @@ impl SpawnTables {
         items: &ItemCatalog,
         factions: &FactionCatalog,
     ) -> Result<Self, String> {
-        let file: SpawnFile =
-            ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
+        let file: SpawnFile = catalog_file::parse(contents)?;
 
         let mut ships = HashMap::with_capacity(file.ships.len());
         let mut tables = HashMap::with_capacity(file.tables.len());
@@ -326,24 +331,33 @@ mod tests {
         ship_chassis::{test_catalog, SHIP_CHASSIS_PATH},
     };
 
-    const TABLES: &str = r#"(
-        ships: [
-            (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small", faction: "pirates"),
-        ],
-        tables: [
-            (id: "empty_space", attempts: (min: 1, max: 1, offset: -2, per_depth: 2), entries: [
-                (target: Ship("escort"), weight: 2, weight_per_depth: 3),
-                (target: Debris, weight: 0),
-                (target: Nothing, weight: 1),
-            ]),
-            (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0), entries: [
-                (target: Ship("escort"), weight: 1),
-            ]),
-            (id: "graveyard", attempts: (min: 0, max: 0, offset: 0, per_depth: 0), entries: [
-                (target: Nothing, weight: 1),
-            ]),
-        ],
-    )"#;
+    const TABLES: &str = r#"
+        [[ships]]
+        id = "escort"
+        name = "Escort"
+        glyph = "e"
+        chassis = "chassis_pirate_small"
+        faction = "pirates"
+
+        [[tables]]
+        id = "empty_space"
+        attempts = { min = 1, max = 1, offset = -2, per_depth = 2 }
+        entries = [
+            { target = { kind = "ship", id = "escort" }, weight = 2, weight_per_depth = 3 },
+            { target = { kind = "debris" }, weight = 0 },
+            { target = { kind = "nothing" }, weight = 1 },
+        ]
+
+        [[tables]]
+        id = "graveyard_ambush"
+        attempts = { min = 2, max = 3, offset = 0, per_depth = 0 }
+        entries = [{ target = { kind = "ship", id = "escort" }, weight = 1 }]
+
+        [[tables]]
+        id = "graveyard"
+        attempts = { min = 0, max = 0, offset = 0, per_depth = 0 }
+        entries = [{ target = { kind = "nothing" }, weight = 1 }]
+    "#;
 
     #[test]
     fn shipped_spawn_tables_match_catalogs_and_keep_satellites_out_of_ambushes() {
@@ -401,7 +415,7 @@ mod tests {
 
     #[test]
     fn spawn_table_caps_attempts_after_depth_scaling() {
-        let capped = TABLES.replace("per_depth: 2)", "per_depth: 2, max_rolls: 2)");
+        let capped = TABLES.replace("per_depth = 2 }", "per_depth = 2, max_rolls = 2 }");
         let catalog = SpawnTables::parse(
             &capped,
             &test_catalog(1000),
@@ -422,9 +436,10 @@ mod tests {
     fn spawn_ship_cargo_lists_can_be_omitted_or_empty() {
         let chassis = test_catalog(1000);
         let items = test_item_catalog();
-        let explicit = TABLES.replace(
-            "glyph: 'e'",
-            "glyph: 'e', visible_stacks: [], hidden_stacks: [], cargo_rolls: []",
+        let explicit = TABLES.replacen(
+            "[[tables]]",
+            "visible_stacks = []\nhidden_stacks = []\ncargo_rolls = []\n\n[[tables]]",
+            1,
         );
         for contents in [TABLES, &explicit] {
             let catalog =
@@ -439,14 +454,27 @@ mod tests {
     #[test]
     fn spawn_tables_reject_cargo_absent_from_the_item_catalog() {
         let items = ItemCatalog::parse(
-            r#"(items: [(id: "item_repair_kit", singular_name: "Repair Kit", plural_name: "Repair Kits", glyph: '+', unit_weight: 25, base_credits: 100)])"#,
+            r#"
+                [[items]]
+                id = "item_repair_kit"
+                singular_name = "Repair Kit"
+                plural_name = "Repair Kits"
+                glyph = "+"
+                unit_weight = 25
+                base_credits = 100
+            "#,
         )
         .unwrap();
-        let contents = TABLES.replace(
-            "glyph: 'e'",
-            "glyph: 'e', visible_stacks: [(item: \"item_scrap\", quantity: 1)], \
-             hidden_stacks: [(item: \"item_plastics\", quantity: 2)], \
-             cargo_rolls: [(item: \"item_spices\", chance: 0.0, min_quantity: 1, max_quantity: 3)]",
+        let contents = TABLES.replacen(
+            "[[tables]]",
+            r#"
+                visible_stacks = [{ item = "item_scrap", quantity = 1 }]
+                hidden_stacks = [{ item = "item_plastics", quantity = 2 }]
+                cargo_rolls = [{ item = "item_spices", chance = 0.0, min_quantity = 1, max_quantity = 3 }]
+
+                [[tables]]
+            "#,
+            1,
         );
         let error = SpawnTables::parse(
             &contents,
@@ -475,55 +503,67 @@ mod tests {
                 "unknown chassis \"no_such_chassis\"",
             ),
             (
-                TABLES.replace(r#", faction: "pirates""#, ""),
-                "missing field named `faction`",
+                TABLES.replace(r#"faction = "pirates""#, ""),
+                "missing field `faction`",
             ),
             (
-                TABLES.replace(r#"faction: "pirates""#, r#"faction: "unregistered""#),
+                TABLES.replace(r#"faction = "pirates""#, r#"faction = "unregistered""#),
                 "ship \"escort\": unknown faction \"unregistered\"",
             ),
             (
-                TABLES.replace(r#"faction: "pirates""#, r#"faction: "pirates", ai: PursueSomeone"#),
+                TABLES.replace(r#"glyph = "e""#, "glyph = \"e\"\nai = \"PursueSomeone\""),
                 "PursueSomeone",
             ),
-            (TABLES.replace("'e'", "'🚀'"), "unsupported glyph"),
+            (TABLES.replace(r#"glyph = "e""#, r#"glyph = "🚀""#), "unsupported glyph"),
             (
-                TABLES.replace("glyph: 'e'", "glyph: 'e', fg: \"not-a-color\""),
+                TABLES.replace(r#"glyph = "e""#, "glyph = \"e\"\nfg = \"not-a-color\""),
                 "invalid foreground color (fg)",
             ),
             (
                 TABLES.replace(
-                    "glyph: 'e'",
-                    "glyph: 'e', visible_stacks: [(item: \"item_unknown\", quantity: 1)]",
+                    r#"glyph = "e""#,
+                    r#"glyph = "e"
+                    visible_stacks = [{ item = "item_unknown", quantity = 1 }]"#,
                 ),
                 "visible_stacks references unknown item \"item_unknown\"",
             ),
             (
                 TABLES.replace(
-                    "glyph: 'e'",
-                    "glyph: 'e', visible_stacks: [(item: \"item_spices\", quantity: 4294967292)], \
-                     hidden_stacks: [(item: \"item_spices\", quantity: 1)], \
-                     cargo_rolls: [(item: \"item_spices\", chance: 0.4, min_quantity: 1, max_quantity: 3)]",
+                    r#"glyph = "e""#,
+                    r#"glyph = "e"
+                    visible_stacks = [{ item = "item_spices", quantity = 4294967292 }]
+                    hidden_stacks = [{ item = "item_spices", quantity = 1 }]
+                    cargo_rolls = [{ item = "item_spices", chance = 0.4, min_quantity = 1, max_quantity = 3 }]"#,
                 ),
                 "combined cargo quantity for \"item_spices\" exceeds",
             ),
             (
                 TABLES.replace(
-                    "glyph: 'e'",
-                    "glyph: 'e', cargo_rolls: [(item: \"item_scrap\", chance: 1.1, min_quantity: 1, max_quantity: 2)]",
+                    r#"glyph = "e""#,
+                    r#"glyph = "e"
+                    cargo_rolls = [{ item = "item_scrap", chance = 1.1, min_quantity = 1, max_quantity = 2 }]"#,
                 ),
                 "cargo_rolls entry 1 chance must be between 0 and 1",
             ),
             (
                 TABLES.replace(
-                    "glyph: 'e'",
-                    "glyph: 'e', cargo_rolls: [(item: \"item_scrap\", chance: 0.5, min_quantity: 3, max_quantity: 2)]",
+                    r#"glyph = "e""#,
+                    r#"glyph = "e"
+                    cargo_rolls = [{ item = "item_scrap", chance = 0.5, min_quantity = 3, max_quantity = 2 }]"#,
                 ),
                 "cargo_rolls entry 1 min_quantity exceeds max_quantity",
             ),
             (
-                TABLES.replace("Ship(\"escort\")", "Ship(\"missing\")"),
+                TABLES.replace(r#"kind = "ship", id = "escort""#, r#"kind = "ship", id = "missing""#),
                 "unknown spawn ship \"missing\"",
+            ),
+            (
+                TABLES.replace(r#"kind = "ship", id = "escort""#, r#"kind = "ship""#),
+                "missing field `id`",
+            ),
+            (
+                TABLES.replace(r#"kind = "debris""#, r#"kind = "debris", ship_id = "escort""#),
+                "ship_id",
             ),
             (
                 TABLES.replace("empty_space", "other_room"),
@@ -538,23 +578,32 @@ mod tests {
                 "missing required spawn table \"graveyard\"",
             ),
             (
-                TABLES.replace("min: 1", "min: 2"),
+                TABLES.replace("min = 1", "min = 2"),
                 "attempts.min exceeds attempts.max",
             ),
             (
-                TABLES.replace("weight: 1", "weight: 0").replace("weight: 2", "weight: 0"),
+                TABLES.replace("weight = 1", "weight = 0").replace("weight = 2", "weight = 0"),
                 "no positive entry weights",
             ),
             (
-                TABLES.replace(
-                    "faction: \"pirates\"),",
-                    "faction: \"pirates\"),\
-                     (id: \"escort\", name: \"Duplicate\", glyph: 'd', chassis: \"chassis_pirate_small\", faction: \"neutral\"),",
+                TABLES.replacen(
+                    "[[tables]]",
+                    r#"
+                        [[ships]]
+                        id = "escort"
+                        name = "Duplicate"
+                        glyph = "d"
+                        chassis = "chassis_pirate_small"
+                        faction = "neutral"
+
+                        [[tables]]
+                    "#,
+                    1,
                 ),
                 "duplicate spawn ship ID \"escort\"",
             ),
             (
-                TABLES.replace("offset: -2", "offsat: -2"),
+                TABLES.replace("offset = -2", "offsat = -2"),
                 "offsat",
             ),
         ] {

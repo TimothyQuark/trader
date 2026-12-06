@@ -3,21 +3,20 @@
 use std::{
     borrow::Borrow,
     collections::{hash_map::Entry, HashMap},
-    fs,
     path::Path,
 };
 
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
-use crate::text::cp437_index;
+use crate::{catalog_file, text::cp437_index};
 
-pub const ITEMS_PATH: &str = "assets/data/items.ron";
+pub const ITEMS_PATH: &str = "assets/data/items.toml";
 
 // Must exist because player starting item
 pub const REPAIR_KIT_ID: &str = "item_repair_kit";
 
-/// Stable item identifier serialized in RON as a plain string.
+/// Stable item identifier serialized as a plain string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ItemId(String);
@@ -81,11 +80,9 @@ impl ItemDefinition {
 pub struct ItemCatalog(HashMap<ItemId, ItemDefinition>);
 
 impl ItemCatalog {
-    /// Reads a RON item catalog and includes its path in any error.
+    /// Reads a TOML item catalog and includes its path in any error.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let contents = fs::read_to_string(path)
-            .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents).map_err(|error| format!("{}: {error}", path.display()))
+        catalog_file::load(path, Self::parse)
     }
 
     pub fn get(&self, id: &str) -> Option<&ItemDefinition> {
@@ -100,8 +97,7 @@ impl ItemCatalog {
 
     /// Decodes the catalog and collects definition errors before rejecting it.
     pub(crate) fn parse(contents: &str) -> Result<Self, String> {
-        let file: ItemFile =
-            ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
+        let file: ItemFile = catalog_file::parse(contents)?;
 
         let mut items = HashMap::with_capacity(file.items.len());
         let mut problems = Vec::new();
@@ -159,16 +155,16 @@ mod tests {
 
     pub(crate) fn test_item_catalog() -> ItemCatalog {
         ItemCatalog::parse(
-            r#"(
-                items: [
-                    (id: "item_scrap", singular_name: "Scrap", plural_name: "Scrap", glyph: '*', unit_weight: 10, base_credits: 10),
-                    (id: "item_spices", singular_name: "Spice", plural_name: "Spices", glyph: '~', unit_weight: 1, base_credits: 100),
-                    (id: "item_plastics", singular_name: "Plastic", plural_name: "Plastics", glyph: '=', unit_weight: 5, base_credits: 25),
-                    (id: "item_repair_kit", singular_name: "Repair Kit", plural_name: "Repair Kits", glyph: '+', unit_weight: 25, base_credits: 100),
-                    (id: "item_coil", singular_name: "Alloy Coil", plural_name: "Alloy Coils", glyph: '@', unit_weight: 17, base_credits: 40),
-                    (id: "item_badge", singular_name: "Badge", plural_name: "Badges", glyph: 'B', unit_weight: 0, base_credits: 0),
-                ],
-            )"#,
+            r#"
+                items = [
+                    { id = "item_scrap", singular_name = "Scrap", plural_name = "Scrap", glyph = "*", unit_weight = 10, base_credits = 10 },
+                    { id = "item_spices", singular_name = "Spice", plural_name = "Spices", glyph = "~", unit_weight = 1, base_credits = 100 },
+                    { id = "item_plastics", singular_name = "Plastic", plural_name = "Plastics", glyph = "=", unit_weight = 5, base_credits = 25 },
+                    { id = "item_repair_kit", singular_name = "Repair Kit", plural_name = "Repair Kits", glyph = "+", unit_weight = 25, base_credits = 100 },
+                    { id = "item_coil", singular_name = "Alloy Coil", plural_name = "Alloy Coils", glyph = "@", unit_weight = 17, base_credits = 40 },
+                    { id = "item_badge", singular_name = "Badge", plural_name = "Badges", glyph = "B", unit_weight = 0, base_credits = 0 },
+                ]
+            "#,
         )
         .unwrap()
     }
@@ -182,21 +178,25 @@ mod tests {
     #[test]
     fn item_catalog_rejects_bad_schema() {
         for (source, expected) in [
-            ("(items: [", "invalid RON"),
+            ("items = [", "invalid TOML"),
             (
-                r#"(items: [(id: "new", singular_name: "New", plural_name: "New Items", glyph: '+', base_credits: 0)])"#,
+                r#"items = [{ id = "new", singular_name = "New", plural_name = "New Items", glyph = "+", base_credits = 0 }]"#,
                 "unit_weight",
             ),
             (
-                r#"(items: [(id: "new", singular_name: "New", plural_name: "New Items", glyph: '+', unit_weigth: 0, base_credits: 0)])"#,
+                r#"items = [{ id = "new", singular_name = "New", plural_name = "New Items", glyph = "+", unit_weigth = 0, base_credits = 0 }]"#,
                 "unit_weigth",
             ),
             (
-                r#"(items: [(id: "new", singular_name: "New", plural_name: "New Items", glyph: '+', unit_weight: -1, base_credits: 0)])"#,
-                "invalid RON",
+                r#"items = [{ id = "new", singular_name = "New", plural_name = "New Items", glyph = "+", unit_weight = -1, base_credits = 0 }]"#,
+                "unit_weight",
             ),
             (
-                r#"(items: [(id: "new", singular_name: "New", plural_name: "New Items", unit_weight: 1, base_credits: 0)])"#,
+                r#"items = [{ id = "new", singular_name = "New", plural_name = "New Items", unit_weight = 1, base_credits = 0 }]"#,
+                "glyph",
+            ),
+            (
+                r#"items = [{ id = "new", singular_name = "New", plural_name = "New Items", glyph = "++", unit_weight = 1, base_credits = 0 }]"#,
                 "glyph",
             ),
         ] {
@@ -208,13 +208,13 @@ mod tests {
     #[test]
     fn item_catalog_reports_multiple_invalid_definitions() {
         let error = ItemCatalog::parse(
-            r#"(
-                items: [
-                    (id: "part", singular_name: " ", plural_name: "", glyph: '🚀', unit_weight: 0, base_credits: 0),
-                    (id: "part", singular_name: "Part", plural_name: "Parts", glyph: '*', unit_weight: 0, base_credits: 0),
-                    (id: "", singular_name: "Part", plural_name: "Parts", glyph: '*', unit_weight: 0, base_credits: 0),
-                ],
-            )"#,
+            r#"
+                items = [
+                    { id = "part", singular_name = " ", plural_name = "", glyph = "🚀", unit_weight = 0, base_credits = 0 },
+                    { id = "part", singular_name = "Part", plural_name = "Parts", glyph = "*", unit_weight = 0, base_credits = 0 },
+                    { id = "", singular_name = "Part", plural_name = "Parts", glyph = "*", unit_weight = 0, base_credits = 0 },
+                ]
+            "#,
         )
         .unwrap_err();
         for expected in [
@@ -232,12 +232,12 @@ mod tests {
     #[test]
     fn item_catalog_resolves_arbitrary_ids() {
         let catalog = ItemCatalog::parse(
-            r#"(
-                items: [
-                    (id: "item_repair_kit", singular_name: "Repair Kit", plural_name: "Repair Kits", glyph: '+', unit_weight: 25, base_credits: 100),
-                    (id: "item_parts", singular_name: "Part", plural_name: "Parts", glyph: '*', unit_weight: 2, base_credits: 3),
-                ],
-            )"#,
+            r#"
+                items = [
+                    { id = "item_repair_kit", singular_name = "Repair Kit", plural_name = "Repair Kits", glyph = "+", unit_weight = 25, base_credits = 100 },
+                    { id = "item_parts", singular_name = "Part", plural_name = "Parts", glyph = "*", unit_weight = 2, base_credits = 3 },
+                ]
+            "#,
         )
         .unwrap();
         let part = catalog.get("item_parts").unwrap();

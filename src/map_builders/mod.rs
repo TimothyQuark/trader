@@ -186,22 +186,38 @@ mod tests {
         let chassis = ShipChassisCatalog::load(&chassis_path).unwrap();
         let items = test_item_catalog();
         let tables = SpawnTables::parse(
-            r#"(
-                ships: [
-                    (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small",
-                     faction: "pirates", ai: PursueHostiles),
-                    (id: "satellite", name: "Satellite", glyph: '+', chassis: "chassis_satellite",
-                     faction: "neutral", hidden_stacks: [(item: "item_scrap", quantity: 3)]),
-                ],
-                tables: [
-                    (id: "empty_space", attempts: (min: 0, max: 0, offset: 0, per_depth: 0),
-                     entries: [(target: Nothing, weight: 1)]),
-                    (id: "graveyard_ambush", attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
-                     entries: [(target: Ship("escort"), weight: 1)]),
-                    (id: "graveyard", attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
-                     entries: [(target: Ship("satellite"), weight: 1)]),
-                ],
-            )"#,
+            r#"
+                [[ships]]
+                id = "escort"
+                name = "Escort"
+                glyph = "e"
+                chassis = "chassis_pirate_small"
+                faction = "pirates"
+                ai = "PursueHostiles"
+
+                [[ships]]
+                id = "satellite"
+                name = "Satellite"
+                glyph = "+"
+                chassis = "chassis_satellite"
+                faction = "neutral"
+                hidden_stacks = [{ item = "item_scrap", quantity = 3 }]
+
+                [[tables]]
+                id = "empty_space"
+                attempts = { min = 0, max = 0, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "nothing" }, weight = 1 }]
+
+                [[tables]]
+                id = "graveyard_ambush"
+                attempts = { min = 2, max = 2, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "ship", id = "escort" }, weight = 1 }]
+
+                [[tables]]
+                id = "graveyard"
+                attempts = { min = 2, max = 2, offset = 0, per_depth = 0 }
+                entries = [{ target = { kind = "ship", id = "satellite" }, weight = 1 }]
+            "#,
             &chassis,
             &items,
             &test_faction_catalog(),

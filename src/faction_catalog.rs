@@ -2,14 +2,15 @@
 
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
-    fs,
     path::Path,
 };
 
 use bevy::prelude::Resource;
 use serde::Deserialize;
 
-pub const FACTIONS_PATH: &str = "assets/data/factions.ron";
+use crate::catalog_file;
+
+pub const FACTIONS_PATH: &str = "assets/data/factions.toml";
 pub const PLAYER_FACTION_ID: &str = "player";
 
 /// The attitude of one faction toward another.
@@ -46,11 +47,9 @@ pub struct FactionCatalog {
 }
 
 impl FactionCatalog {
-    /// Loads a RON catalog and includes its path in any error.
+    /// Loads a TOML catalog and includes its path in any error.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let contents = fs::read_to_string(path)
-            .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents).map_err(|error| format!("{}: {error}", path.display()))
+        catalog_file::load(path, Self::parse)
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -84,8 +83,7 @@ impl FactionCatalog {
     }
 
     fn parse(contents: &str) -> Result<Self, String> {
-        let file: FactionFile =
-            ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
+        let file: FactionFile = catalog_file::parse(contents)?;
 
         let mut factions = HashSet::with_capacity(file.factions.len());
         let mut hostile_to_others = HashSet::new();
@@ -165,7 +163,7 @@ impl FactionCatalog {
 
 #[cfg(test)]
 pub(crate) fn test_faction_catalog() -> FactionCatalog {
-    FactionCatalog::parse(include_str!("../assets/data/factions.ron")).unwrap()
+    FactionCatalog::parse(include_str!("../assets/data/factions.toml")).unwrap()
 }
 
 #[cfg(test)]
@@ -201,11 +199,11 @@ mod tests {
     #[test]
     fn faction_rules_apply_to_new_ids_and_allow_explicit_overrides() {
         let catalog = FactionCatalog::parse(
-            r#"(
-                factions: ["player", "pirates", "new_faction", "protected"],
-                hostile_to_others: ["pirates"],
-                relationships: [(from: "pirates", to: "protected", attitude: Neutral)],
-            )"#,
+            r#"
+                factions = ["player", "pirates", "new_faction", "protected"]
+                hostile_to_others = ["pirates"]
+                relationships = [{ from = "pirates", to = "protected", attitude = "Neutral" }]
+            "#,
         )
         .unwrap();
 
@@ -227,22 +225,22 @@ mod tests {
 
     #[test]
     fn omitted_relationship_sections_default_to_neutral() {
-        let catalog = FactionCatalog::parse(r#"(factions: ["player", "other"])"#).unwrap();
+        let catalog = FactionCatalog::parse(r#"factions = ["player", "other"]"#).unwrap();
         assert_eq!(catalog.attitude("player", "other"), Some(Attitude::Neutral));
     }
 
     #[test]
     fn faction_catalog_reports_multiple_invalid_entries() {
         let error = FactionCatalog::parse(
-            r#"(
-                factions: ["pirates", "pirates", " ", " player "],
-                hostile_to_others: ["pirates", "pirates", "pirtaes"],
-                relationships: [
-                    (from: "pirtaes", to: "traders", attitude: Hostile),
-                    (from: "pirates", to: "pirates", attitude: Neutral),
-                    (from: "pirates", to: "pirates", attitude: Hostile),
-                ],
-            )"#,
+            r#"
+                factions = ["pirates", "pirates", " ", " player "]
+                hostile_to_others = ["pirates", "pirates", "pirtaes"]
+                relationships = [
+                    { from = "pirtaes", to = "traders", attitude = "Hostile" },
+                    { from = "pirates", to = "pirates", attitude = "Neutral" },
+                    { from = "pirates", to = "pirates", attitude = "Hostile" },
+                ]
+            "#,
         )
         .unwrap_err();
 
@@ -264,15 +262,21 @@ mod tests {
     #[test]
     fn faction_catalog_rejects_bad_schema() {
         for (source, expected) in [
-            ("(factions: [", "invalid RON"),
-            ("(relationships: [])", "factions"),
-            ("(factions: [], relations: [])", "relations"),
+            ("factions = [", "invalid TOML"),
+            ("relationships = []", "factions"),
+            ("factions = []\nrelations = []", "relations"),
             (
-                r#"(factions: ["a"], relationships: [(from: "a", target: "a", attitude: Neutral)])"#,
+                r#"
+                    factions = ["a"]
+                    relationships = [{ from = "a", target = "a", attitude = "Neutral" }]
+                "#,
                 "target",
             ),
             (
-                r#"(factions: ["a"], relationships: [(from: "a", to: "a", attitude: Hostlie)])"#,
+                r#"
+                    factions = ["a"]
+                    relationships = [{ from = "a", to = "a", attitude = "Hostlie" }]
+                "#,
                 "Hostlie",
             ),
         ] {

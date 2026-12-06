@@ -4,24 +4,26 @@
 
 TODO
 
-## Ship and spawn data
+## Catalog data
 
-[`ship_chassis.ron`](ship_chassis.ron) defines reusable chassis. [`spawn_tables.ron`](spawn_tables.ron) defines the ships that use them and the tables that spawn those ships. [`items.ron`](items.ron) defines the item catalog. Run `cargo test shipped_` to validate these files and their references without opening the game.
+The game loads all four catalogs from TOML. Run `cargo test --locked shipped_` to validate the shipped data and its references. The Python probability helper still reads [`spawn_tables.ron`](spawn_tables.ron).
 
-### Items (`items.ron` → `items`)
+[`factions.toml`](factions.toml) defines faction IDs and directional relationships. [`ship_chassis.toml`](ship_chassis.toml) defines reusable chassis. [`spawn_tables.toml`](spawn_tables.toml) defines the ships that use them and the tables that spawn those ships. [`items.toml`](items.toml) defines the item catalog.
+
+### Items (`items.toml` → `items`)
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | String | Unique stable item ID, for example `"item_repair_kit"`. The starting loadout requires this ID. |
 | `singular_name` | String | Name for one unit, for example `"Repair Kit"`. |
 | `plural_name` | String | Name for multiple units, for example `"Repair Kits"`. |
-| `glyph` | Character | Single character supported by the game's CP437 tileset, for example `'+'` for a repair kit. |
+| `glyph` | String | Single character supported by the game's CP437 tileset, for example `"+"` for a repair kit. |
 | `unit_weight` | Nonnegative integer | Weight per unit. |
 | `base_credits` | Nonnegative integer | Base value in credits per unit. |
 
 Inventories store item IDs and quantities. The catalog supplies their names, weights, and prices. Startup checks that every spawn cargo reference exists in the catalog.
 
-### Chassis (`ship_chassis.ron` → `chassis`)
+### Chassis (`ship_chassis.toml` → `chassis`)
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -47,17 +49,19 @@ All fields are required. Values are integers.
 | `ranged_speed` | Ranged attack timing stat in ticks. Ranged attacks aren't implemented yet. |
 | `ranged_dmg` | Base damage stat for ranged attacks. |
 
-### Ships (`spawn_tables.ron` → `ships`)
+### Ships (`spawn_tables.toml` → `ships`)
 
 These ships use the existing pirate AI. Several ship definitions can share a chassis.
 
 | Field | Required? | Meaning |
 | --- | --- | --- |
-| `id` | Yes | Unique ship ID. A spawn entry refers to it as `Ship("your_ship_id")`. |
+| `id` | Yes | Unique ship ID. A spawn entry refers to it with `target = { kind = "ship", id = "your_ship_id" }`. |
 | `name` | Yes | Display name. Different ships can share a name. |
-| `glyph` | Yes | Single character supported by the game's CP437 tileset, for example `'P'`. |
+| `glyph` | Yes | One-character string supported by the game's CP437 tileset, for example `"P"`. |
 | `fg` | No | Glyph foreground color as a hex string, for example `"#FF0000"`. Defaults to red. Background and render order are set in Rust. |
-| `chassis` | Yes | ID from `ship_chassis.ron`, which supplies stats and cargo capacity. |
+| `chassis` | Yes | ID from `ship_chassis.toml`, which supplies stats and cargo capacity. |
+| `faction` | Yes | ID from `factions.toml`. |
+| `ai` | No | AI behavior, for example `"PursueHostiles"`. Defaults to `"Passive"`. |
 | `visible_stacks` | No | Fixed starting cargo in the ship's visible inventory. Defaults to `[]`. |
 | `hidden_stacks` | No | Guaranteed drops on destruction. These items stay out of the visible inventory. Defaults to `[]`. |
 | `cargo_rolls` | No | Independent rolls that add random visible cargo at spawn. Defaults to `[]`. |
@@ -66,8 +70,8 @@ These ships use the existing pirate AI. Several ship definitions can share a cha
 
 | Field | Meaning |
 | --- | --- |
-| `item` | Quoted ID from `items.ron`, for example `"item_repair_kit"`.
-| `quantity` | Nonnegative number of units. `0` adds nothing. For example, `(item: "item_repair_kit", quantity: 1)` adds one repair kit. |
+| `item` | Quoted ID from `items.toml`, for example `"item_repair_kit"`. |
+| `quantity` | Nonnegative number of units. `0` adds nothing. For example, `{ item = "item_repair_kit", quantity = 1 }` adds one repair kit. |
 
 #### Cargo rolls (`cargo_rolls`)
 
@@ -78,7 +82,7 @@ These ships use the existing pirate AI. Several ship definitions can share a cha
 | `min_quantity` | Nonnegative minimum quantity on success, inclusive. |
 | `max_quantity` | Maximum quantity on success, inclusive. Must be at least `min_quantity`. |
 
-### Spawn tables (`spawn_tables.ron` → `tables`)
+### Spawn tables (`spawn_tables.toml` → `tables`)
 
 | Field | Meaning |
 | --- | --- |
@@ -102,6 +106,6 @@ The game rolls an integer from `min` through `max`, adds `offset` and `per_depth
 
 | Field | Required? | Meaning |
 | --- | --- | --- |
-| `target` | Yes | `Ship("ship_id")` spawns a defined ship, `Debris` spawns empty debris, and `Nothing` consumes the roll without spawning an entity. |
+| `target` | Yes | `{ kind = "ship", id = "ship_id" }` spawns a defined ship, `{ kind = "debris" }` spawns empty debris, and `{ kind = "nothing" }` consumes the roll without spawning an entity. |
 | `weight` | Yes | Nonnegative relative weight at depth 1. An entry with an effective weight of `0` cannot be selected. |
 | `weight_per_depth` | No | Extra weight per level after depth 1. Defaults to `0`. |

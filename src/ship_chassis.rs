@@ -2,19 +2,21 @@
 
 use std::{
     collections::{hash_map::Entry, HashMap},
-    fs,
     path::Path,
 };
 
 use bevy::prelude::Resource;
 use serde::Deserialize;
 
-use crate::components::{
-    inventory::Inventory,
-    ships::{ShipChassis, ShipStats},
+use crate::{
+    catalog_file,
+    components::{
+        inventory::Inventory,
+        ships::{ShipChassis, ShipStats},
+    },
 };
 
-pub const SHIP_CHASSIS_PATH: &str = "assets/data/ship_chassis.ron";
+pub const SHIP_CHASSIS_PATH: &str = "assets/data/ship_chassis.toml";
 
 pub const INITIAL_PLAYER_CHASSIS: &str = "chassis_init_player";
 
@@ -59,7 +61,7 @@ impl ChassisDefinition {
     }
 }
 
-/// Chassis stats read from RON, before any other modifiers applied
+/// Base chassis stats before any modifiers are applied.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChassisStats {
@@ -83,9 +85,7 @@ pub struct ShipChassisCatalog(HashMap<String, ChassisDefinition>);
 impl ShipChassisCatalog {
     /// Reads and validates a catalog without starting a Bevy app.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let contents = fs::read_to_string(path)
-            .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents).map_err(|error| format!("{}: {error}", path.display()))
+        catalog_file::load(path, Self::parse)
     }
 
     pub fn get(&self, id: &str) -> Option<&ChassisDefinition> {
@@ -94,8 +94,7 @@ impl ShipChassisCatalog {
 
     /// Decodes chassis data and checks IDs, stat ranges, and the required player chassis.
     fn parse(contents: &str) -> Result<Self, String> {
-        let file: ChassisFile =
-            ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
+        let file: ChassisFile = catalog_file::parse(contents)?;
 
         let mut chassis = HashMap::with_capacity(file.chassis.len());
         let mut problems = Vec::new();
@@ -157,29 +156,28 @@ mod tests {
     const SMALL_PIRATE_CHASSIS: &str = "chassis_pirate_small";
     const BIG_PIRATE_CHASSIS: &str = "chassis_pirate_big";
 
-    // Base entry which should contain all ChassisDefinition and
-    // child struct entries
-    const ENTRY: &str = r#"(
-        id: "test_chassis",
-        cargo_capacity: 75,
-        stats: (
-            starting_fuel: 100,
-            speed: 2,
-            max_health: 3,
-            health_regen: 0,
-            armor: 2,
-            max_shields: 0,
-            shield_regen: 0,
-            melee_speed: 4,
-            melee_dmg: 1,
-            ranged_speed: 20,
-            ranged_dmg: 1,
-        ),
-    )"#;
+    const ENTRY: &str = r#"
+        [[chassis]]
+        id = "test_chassis"
+        cargo_capacity = 75
+
+        [chassis.stats]
+        starting_fuel = 100
+        speed = 2
+        max_health = 3
+        health_regen = 0
+        armor = 2
+        max_shields = 0
+        shield_regen = 0
+        melee_speed = 4
+        melee_dmg = 1
+        ranged_speed = 20
+        ranged_dmg = 1
+    "#;
 
     fn with_required_entries(extra_entries: &str) -> String {
         let player = ENTRY.replace("test_chassis", INITIAL_PLAYER_CHASSIS);
-        format!("(chassis: [{player}, {extra_entries}])")
+        format!("{player}\n{extra_entries}")
     }
 
     /// Returns a test catalog, useful for other tests
@@ -187,19 +185,19 @@ mod tests {
         let player = ENTRY
             .replace("test_chassis", INITIAL_PLAYER_CHASSIS)
             .replace(
-                "cargo_capacity: 75",
-                &format!("cargo_capacity: {player_capacity}"),
+                "cargo_capacity = 75",
+                &format!("cargo_capacity = {player_capacity}"),
             )
-            .replace("starting_fuel: 100", "starting_fuel: 41")
-            .replace("max_health: 3", "max_health: 14")
-            .replace("max_shields: 0", "max_shields: 6");
+            .replace("starting_fuel = 100", "starting_fuel = 41")
+            .replace("max_health = 3", "max_health = 14")
+            .replace("max_shields = 0", "max_shields = 6");
         let small = ENTRY.replace("test_chassis", SMALL_PIRATE_CHASSIS);
         let big = ENTRY
             .replace("test_chassis", BIG_PIRATE_CHASSIS)
-            .replace("cargo_capacity: 75", "cargo_capacity: 120")
-            .replace("max_health: 3", "max_health: 8");
+            .replace("cargo_capacity = 75", "cargo_capacity = 120")
+            .replace("max_health = 3", "max_health = 8");
 
-        ShipChassisCatalog::parse(&format!("(chassis: [{player}, {small}, {big}])")).unwrap()
+        ShipChassisCatalog::parse(&format!("{player}\n{small}\n{big}")).unwrap()
     }
 
     #[test]
@@ -220,32 +218,38 @@ mod tests {
     #[test]
     fn ship_chassis_catalog_rejects_bad_schema() {
         for (bad_entry, expected) in [
-            (ENTRY.replace("max_health: 3,", ""), "max_health"),
+            (ENTRY.replace("max_health = 3", ""), "max_health"),
             (ENTRY.replace("max_health", "max_heath"), "max_heath"),
             (
                 ENTRY.replace("cargo_capacity", "cargo_capcity"),
                 "cargo_capcity",
             ),
-            (ENTRY.replace("75", "\"heavy\""), "invalid RON"),
-            (ENTRY.replace("75", "-1"), "invalid RON"),
-            ("(".to_owned(), "invalid RON"),
+            (
+                ENTRY.replace("cargo_capacity = 75", "cargo_capacity = \"heavy\""),
+                "cargo_capacity",
+            ),
+            (
+                ENTRY.replace("cargo_capacity = 75", "cargo_capacity = -1"),
+                "cargo_capacity",
+            ),
+            ("[[chassis".to_owned(), "invalid TOML"),
         ] {
             let error = ShipChassisCatalog::parse(&with_required_entries(&bad_entry)).unwrap_err();
             assert!(error.contains(expected), "expected {expected:?} in {error}");
         }
 
-        let error = ShipChassisCatalog::parse("(chassis: [], unknown: 1)").unwrap_err();
+        let error = ShipChassisCatalog::parse("chassis = []\nunknown = 1").unwrap_err();
         assert!(error.contains("unknown"), "{error}");
     }
 
     #[test]
     fn ship_chassis_catalog_reports_multiple_invalid_entries() {
         let invalid_stats = ENTRY
-            .replace("max_health: 3", "max_health: 0")
-            .replace("max_shields: 0", "max_shields: -1");
+            .replace("max_health = 3", "max_health = 0")
+            .replace("max_shields = 0", "max_shields = -1");
         let blank_id = ENTRY.replace("test_chassis", " ");
         let padded_id = ENTRY.replace("test_chassis", " test_chassis ");
-        let contents = format!("(chassis: [{ENTRY}, {invalid_stats}, {blank_id}, {padded_id}])");
+        let contents = format!("{ENTRY}\n{invalid_stats}\n{blank_id}\n{padded_id}");
         let error = ShipChassisCatalog::parse(&contents).unwrap_err();
 
         for expected in [
@@ -264,7 +268,7 @@ mod tests {
     fn ship_chassis_read_error_includes_path() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(SHIP_CHASSIS_PATH)
-            .join("not_a_file.ron");
+            .join("not_a_file.toml");
         let error = ShipChassisCatalog::load(&path).unwrap_err();
         assert!(error.contains(&path.display().to_string()), "{error}");
         assert!(error.contains("could not read file"), "{error}");
