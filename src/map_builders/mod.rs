@@ -126,10 +126,8 @@ pub fn build_new_map(
     new_map.bake_starlight();
     commands.insert_resource(new_map);
 
-    // Move the player to starting position
-    let player_pos = result.get_starting_position();
-    player_query.single_mut().unwrap().x = player_pos.x;
-    player_query.single_mut().unwrap().y = player_pos.y;
+    // Move the player to starting XY position
+    *player_query.single_mut().unwrap() = result.get_starting_position();
 
     // Spawn entities on the map
     result.spawn_entities(&mut commands, &items, &chassis, &spawn_tables);

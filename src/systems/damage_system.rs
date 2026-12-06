@@ -25,7 +25,6 @@ pub fn damage_system(
     debug!("---------- Damage System running! ----------");
 
     for (entity, mut ship_stats, suffer) in query.iter_mut() {
-
         let old_health = ship_stats.curr_health;
         ship_stats.curr_health -= suffer.sum_dmg() as i32;
 

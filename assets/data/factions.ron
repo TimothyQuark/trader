@@ -1,5 +1,5 @@
 (
-    factions: ["player", "pirates", "traders", "neutral"],
+    factions: ["player", "pirates", "traders", "neutral", "army"],
 
     // Applies to every other faction unless an explicit relationship overrides it.
     hostile_to_others: ["pirates"],
