@@ -40,10 +40,15 @@ external libraries
 super imports
 crate imports
 
-Avoid using magic numbers: instead use constants, either at the top of the file or in the function itself, that make it clear what
-a variable is supposed to represent, e.g.
+Avoid using magic numbers: instead use constants, either at the top of the file or in the function itself, which make it clear what a variable represents, e.g.
 `const MIN_PLAYER_DISTANCE: u32 = 5;`
 `const AMBUSH_DELAY_TICKS: RangeInclusive<u64> = 24..=40;`
+
+The start if a system must be marked in the logger with a debug! entry, e.g.
+`debug!("---------- Melee Combat running ----------");`
+
+The start of a MapBuilder build method must be marked in a logger with an info! entry, e.g.
+`info!("---------- Building new EmptySpaceBuilder map ----------");`
 
 ### Tools usage
 
