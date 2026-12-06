@@ -273,6 +273,8 @@ fn try_move_player(
         return PlayerAction::NoAction;
     }
     *position = Position { x, y };
+
+    debug!(tick, ?player, ?position, "Player moved");
     PlayerAction::Moved
 }
 

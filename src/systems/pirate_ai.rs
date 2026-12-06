@@ -67,6 +67,17 @@ pub fn pirate_ai(
             continue;
         };
 
+        let (_, target_position, _, _, _) = ships.get(target).unwrap();
+        trace!(
+            pirate = ?entity,
+            from = ?position,
+            ?target,
+            target_position = ?target_position,
+            next = ?path.get(1),
+            ?path,
+            "Pirate chose a route"
+        );
+
         let (_, mut position, stats, _, _) = ships.get_mut(entity).unwrap();
         let (_, mut wait, _) = pursuers.get_mut(entity).unwrap();
         if let Some(step) = path.get(1) {
@@ -90,23 +101,47 @@ fn nearest_reachable_hostile<'a>(
     start: &Position,
     hostiles: impl Iterator<Item = (Entity, &'a Position, bool)>,
 ) -> Option<(Entity, Vec<Position>)> {
+    let open_neighbors = |position: &Position| {
+        position.adjacent_tiles(map).filter(|tile| {
+            let index = map.xy_idx(tile.x, tile.y);
+            occupied[index] == 0 && !map.tiles[index].blocks_movement()
+        })
+    };
+
     hostiles
         .filter_map(|(entity, target, is_player)| {
+            let mut first_steps: Vec<_> = open_neighbors(start).collect();
+            first_steps.sort_unstable_by_key(|step| {
+                let dx = i64::from(step.x) - i64::from(target.x);
+                let dy = i64::from(step.y) - i64::from(target.y);
+                (dx * dx + dy * dy, step.x, step.y)
+            });
+
+            // Charge the first step's rank once. Even the worst rank costs less than
+            // an extra move, so straight-line distance only breaks shortest-path ties.
+            let move_cost = first_steps.len().max(1) as u64;
             let (path, cost) = astar(
                 start,
                 |position| {
-                    position
-                        .adjacent_tiles(map)
-                        .filter(|tile| {
-                            let index = map.xy_idx(tile.x, tile.y);
-                            occupied[index] == 0 && !map.tiles[index].blocks_movement()
-                        })
-                        .map(|tile| (tile, 1))
+                    let is_first_step = position == start;
+                    let first_steps = &first_steps;
+                    open_neighbors(position).map(move |tile| {
+                        let rank = if is_first_step {
+                            first_steps.iter().position(|step| *step == tile).unwrap() as u64
+                        } else {
+                            0
+                        };
+                        (tile, move_cost + rank)
+                    })
                 },
-                |position| position.step_distance(target).saturating_sub(MELEE_RANGE),
+                |position| {
+                    u64::from(position.step_distance(target).saturating_sub(MELEE_RANGE))
+                        * move_cost
+                },
                 |position| position.step_distance(target) == MELEE_RANGE,
             )?;
-            Some(((cost, !is_player, entity.index()), entity, path))
+            let moves = cost / move_cost;
+            Some(((moves, !is_player, entity.index()), entity, path))
         })
         .min_by_key(|(priority, ..)| *priority)
         .map(|(_, entity, path)| (entity, path))
@@ -173,6 +208,31 @@ mod tests {
         );
         assert_eq!(world.get::<WaitTimer>(satellite).unwrap().turns, 0);
         assert!(world.get::<WantsToMelee>(satellite).is_none());
+    }
+
+    #[test]
+    fn pirate_closes_instead_of_mirroring_the_players_diagonal_move() {
+        let mut map = Map::new(40, 24);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let pirate = ship(&mut app, 26, 7, "pirates", ShipAi::PursueHostiles);
+        let player = ship(&mut app, 32, 3, "player", ShipAi::Passive);
+        app.world_mut().entity_mut(player).insert(Player);
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Position>(pirate).unwrap(),
+            &Position { x: 27, y: 6 }
+        );
+
+        let world = app.world_mut();
+        *world.get_mut::<Position>(player).unwrap() = Position { x: 33, y: 4 };
+        world.get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+        app.update();
+        assert_eq!(
+            app.world().get::<Position>(pirate).unwrap(),
+            &Position { x: 28, y: 5 }
+        );
     }
 
     #[test]

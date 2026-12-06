@@ -40,7 +40,7 @@
             cargo_capacity: 50,
             stats: (
                 starting_fuel: 100,
-                speed: 2,
+                speed: 4,
                 max_health: 3,
                 health_regen: 0,
                 armor: 2,
