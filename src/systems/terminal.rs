@@ -461,9 +461,8 @@ pub fn render_terminal(
             let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
 
             // Determine the correct glyph and color to show for the foreground_tiles
+            // Many tiles change background based on other factors, such as starlight
             match map_tile {
-                // TODO: Change map tile color based on environment
-                // Wall tiles change based on their neighbors
                 MapTileType::Space => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(' ');
                     terminal.foreground_tiles[terminal_idx].1 = Some(Color::WHITE);
@@ -471,6 +470,7 @@ pub fn render_terminal(
                     terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }
                 MapTileType::Wall => {
+                    // Wall tiles change based on their neighbors
                     terminal.foreground_tiles[terminal_idx].0 =
                         wall_glyph(&map, map_x_idx as i32, map_y_idx as i32) as usize;
                     terminal.foreground_tiles[terminal_idx].1 = Some(css::BLUE.into());
@@ -509,7 +509,9 @@ pub fn render_terminal(
                 }
                 MapTileType::Asteroids => {
                     terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
+                    // terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
+                    terminal.foreground_tiles[terminal_idx].1 =
+                        Some(Srgba::hex("#918A80").expect("valid asteroid color").into());
                     terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
                     terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
                 }

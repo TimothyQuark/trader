@@ -51,5 +51,14 @@
                 (target: Nothing, weight: 2),
             ],
         ),
+        (
+            id: "graveyard_ambush",
+            attempts: (min: 2, max: 3, offset: 0, per_depth: 0),
+            entries: [
+                (target: Ship("small_pirate"), weight: 8),
+                (target: Ship("big_pirate"), weight: 3),
+                (target: Ship("rare_pirate"), weight: 1),
+            ],
+        ),
     ],
 )

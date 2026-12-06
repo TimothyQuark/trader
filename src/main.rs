@@ -28,6 +28,7 @@ use crate::{
     ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
     spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
     systems::{
+        ambush::spawn_due_ambush,
         camera::init_camera,
         damage_system::{damage_system, delete_the_dead},
         hover_tooltip::{map_tooltip, run_map_tooltip},
@@ -179,7 +180,9 @@ fn main() -> AppExit {
         .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
         .add_systems(
             Update,
-            increment_time.run_if(in_state(AppState::IncrementTime)),
+            (increment_time, spawn_due_ambush.before(map_indexing))
+                .chain()
+                .run_if(in_state(AppState::IncrementTime)),
         )
         .add_systems(
             Update,

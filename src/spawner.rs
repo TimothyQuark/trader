@@ -54,7 +54,7 @@ pub fn spawn_room(
 }
 
 /// Rolls encounter outcomes at distinct candidate tiles, up to the number available.
-fn spawn_region(
+pub(crate) fn spawn_region(
     commands: &mut Commands,
     mut areas: Vec<usize>,
     map: &Map,
@@ -180,8 +180,11 @@ pub fn debris_appearance(looted: bool) -> (Renderable, GameName, Name) {
 pub(crate) fn wreck_appearance(empty: bool) -> (Renderable, GameName, Name) {
     let (glyph, name, color) = if empty {
         ('╫', "Empty Wreck", css::DIM_GRAY)
+        // ('╫', "Empty Wreck", Srgba::hex("#9C725B").unwrap())
     } else {
+        // ('╬', "Ship Wreck", css::LIGHT_SLATE_GREY)
         ('╬', "Ship Wreck", css::LIGHT_STEEL_BLUE)
+        // ('╬', "Ship Wreck", Srgba::hex("#372B52").unwrap())
     };
     (
         Renderable {
@@ -278,6 +281,8 @@ mod tests {
                       entries: [(target: Ship("escort"), weight: 1)]),
                     (id: "second_room", attempts: (min: 1, max: 1, offset: 0, per_depth: 0),
                       entries: [(target: Ship("raider"), weight: 1)]),
+                    (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0),
+                      entries: [(target: Ship("escort"), weight: 1)]),
                 ],
             )"##,
             &chassis,

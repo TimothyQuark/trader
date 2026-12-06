@@ -39,7 +39,10 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
         .insert(WaitTimer { turns: 0 })
         .insert(Renderable {
             glyph: '@',
-            fg: Color::WHITE,
+            // fg: Color::WHITE,
+            fg: Srgba::hex("#5DE2C5")
+                .expect("valid player ship color")
+                .into(),
             bg: None,
             render_order: 0,
         })

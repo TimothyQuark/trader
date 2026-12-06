@@ -18,6 +18,7 @@ use crate::{
 
 pub const SPAWN_TABLES_PATH: &str = "assets/data/spawn_tables.ron";
 pub const EMPTY_SPACE_TABLE: &str = "empty_space";
+pub(crate) const GRAVEYARD_AMBUSH_TABLE: &str = "graveyard_ambush";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -272,10 +273,10 @@ impl SpawnTables {
             }
         }
 
-        if !tables.contains_key(EMPTY_SPACE_TABLE) {
-            problems.push(format!(
-                "missing required spawn table {EMPTY_SPACE_TABLE:?}"
-            ));
+        for id in [EMPTY_SPACE_TABLE, GRAVEYARD_AMBUSH_TABLE] {
+            if !tables.contains_key(id) {
+                problems.push(format!("missing required spawn table {id:?}"));
+            }
         }
 
         if problems.is_empty() {
@@ -320,6 +321,9 @@ mod tests {
                 (target: Ship("escort"), weight: 2, weight_per_depth: 3),
                 (target: Debris, weight: 0),
                 (target: Nothing, weight: 1),
+            ]),
+            (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0), entries: [
+                (target: Ship("escort"), weight: 1),
             ]),
         ],
     )"#;
@@ -456,6 +460,10 @@ mod tests {
             (
                 TABLES.replace("empty_space", "other_room"),
                 "missing required spawn table \"empty_space\"",
+            ),
+            (
+                TABLES.replace("graveyard_ambush", "other_room"),
+                "missing required spawn table \"graveyard_ambush\"",
             ),
             (
                 TABLES.replace("min: 1", "min: 2"),

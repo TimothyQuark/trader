@@ -16,6 +16,7 @@ use crate::{
     ship_chassis::ShipChassisCatalog,
     spawn_tables::SpawnTables,
     systems::{
+        ambush::schedule_graveyard_ambush,
         map::{Map, MapTileType},
         terminal::GameLog,
         time::GameTime,
@@ -132,6 +133,9 @@ pub fn build_new_map(
 
     // Spawn entities on the map
     result.spawn_entities(&mut commands, &items, &chassis, &spawn_tables);
+    if matches!(kind, MapKind::Graveyard) {
+        schedule_graveyard_ambush(&mut commands, &mut game_log, game_time.tick);
+    }
 
     progress.depth = new_depth;
 
@@ -161,19 +165,33 @@ mod tests {
 
     use super::*;
     use crate::{
-        components::inventory::{Debris, WreckSearchState},
+        components::{
+            inventory::{Debris, WreckSearchState},
+            ships::Pirate,
+            timers::WaitTimer,
+        },
         item_catalog::test_item_catalog,
         ship_chassis,
+        systems::{
+            ambush::{spawn_due_ambush, PendingAmbush},
+            time::increment_time,
+        },
     };
 
-    #[test]
-    fn map_override_applies_to_every_level_after_depth_one() {
+    fn map_test_app() -> (App, Entity) {
         let mut app = App::new();
         let chassis = ship_chassis::test_catalog(100);
         let items = test_item_catalog();
         let tables = SpawnTables::parse(
-            "(ships: [], tables: [(id: \"empty_space\", attempts: \
-             (min: 0, max: 0, offset: 0, per_depth: 0), entries: [(target: Nothing, weight: 1)])])",
+            r#"(
+                ships: [(id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small")],
+                tables: [
+                    (id: "empty_space", attempts: (min: 0, max: 0, offset: 0, per_depth: 0),
+                     entries: [(target: Nothing, weight: 1)]),
+                    (id: "graveyard_ambush", attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
+                     entries: [(target: Ship("escort"), weight: 1)]),
+                ],
+            )"#,
             &chassis,
             &items,
         )
@@ -188,12 +206,32 @@ mod tests {
             .insert_resource(MapOverride(MapKind::Graveyard))
             .insert_state(AppState::NewGame)
             .add_systems(OnEnter(AppState::NewGame), build_new_map)
-            .add_systems(OnEnter(AppState::NextLevel), build_new_map);
+            .add_systems(OnEnter(AppState::NextLevel), build_new_map)
+            .add_systems(
+                Update,
+                (increment_time, spawn_due_ambush)
+                    .chain()
+                    .run_if(in_state(AppState::IncrementTime)),
+            );
         let player = app
             .world_mut()
-            .spawn((Player, Position { x: 0, y: 0 }))
+            .spawn((Player, Position { x: 0, y: 0 }, WaitTimer { turns: 0 }))
             .id();
         app.update();
+        (app, player)
+    }
+
+    fn enter_next_level(app: &mut App) {
+        app.update(); // Apply the previous level's transition to IncrementTime.
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::NextLevel);
+        app.update();
+    }
+
+    #[test]
+    fn map_override_applies_to_every_level_after_depth_one() {
+        let (mut app, player) = map_test_app();
 
         assert_eq!(app.world().resource::<RunProgress>().depth, 1);
         assert!(app.world().contains_resource::<MapOverride>());
@@ -203,16 +241,20 @@ mod tests {
             .iter()
             .any(|tile| matches!(tile, MapTileType::Star(_))));
 
+        let mut previous_ambush = None;
         for depth in 2..=4 {
-            app.update(); // Apply the previous level's transition to IncrementTime.
-            app.world_mut()
-                .resource_mut::<NextState<AppState>>()
-                .set(AppState::NextLevel);
-            app.update();
+            enter_next_level(&mut app);
 
             let world = app.world_mut();
             assert_eq!(world.resource::<RunProgress>().depth, depth);
             assert!(world.contains_resource::<MapOverride>());
+            let ambush = world
+                .query_filtered::<Entity, With<PendingAmbush>>()
+                .single(world)
+                .unwrap();
+            if let Some(old) = previous_ambush.replace(ambush) {
+                assert!(world.get_entity(old).is_err());
+            }
             assert_eq!(
                 world.get::<Position>(player),
                 Some(&Position { x: 1, y: 12 })
@@ -228,5 +270,105 @@ mod tests {
                 .next()
                 .is_some());
         }
+    }
+
+    #[test]
+    fn leaving_a_graveyard_cancels_the_pending_ambush() {
+        let (mut app, _) = map_test_app();
+        enter_next_level(&mut app);
+        let world = app.world_mut();
+        let (ambush, timer) = world
+            .query::<(Entity, &PendingAmbush)>()
+            .single(world)
+            .unwrap();
+        let old_deadline = timer.deadline;
+
+        world.insert_resource(MapOverride(MapKind::EmptySpace));
+        enter_next_level(&mut app);
+        let world = app.world_mut();
+        assert_eq!(world.resource::<RunProgress>().depth, 3);
+        assert!(world.get_entity(ambush).is_err());
+        assert!(world.query::<&PendingAmbush>().iter(world).next().is_none());
+
+        world.resource_mut::<GameTime>().tick = old_deadline - 1;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<GameTime>().tick, old_deadline);
+        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+    }
+
+    #[test]
+    fn ambush_waits_for_its_tick_and_spawns_only_once() {
+        let (mut app, player) = map_test_app();
+        enter_next_level(&mut app);
+        let world = app.world_mut();
+        let (ambush, timer) = world
+            .query::<(Entity, &PendingAmbush)>()
+            .single(world)
+            .unwrap();
+        let deadline = timer.deadline;
+        let arrival_tick = world.resource::<GameTime>().tick;
+        assert!((24..=40).contains(&(deadline - arrival_tick)));
+        let arrival_log = world.resource::<GameLog>().entries().to_vec();
+        assert!(arrival_log
+            .last()
+            .unwrap()
+            .ends_with("This graveyard isn't safe."));
+
+        world.resource_mut::<GameTime>().tick = deadline - 2;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<GameTime>().tick, deadline - 1);
+        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::InventoryMenu);
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        assert_eq!(world.resource::<GameTime>().tick, deadline - 1);
+        assert!(world.get_entity(ambush).is_ok());
+
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::IncrementTime);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<GameTime>().tick, deadline);
+        assert!(world.get_entity(ambush).is_err());
+        let pirates = world
+            .query_filtered::<(&Position, &DeleteOnNewLevel), With<Pirate>>()
+            .iter(world)
+            .map(|(position, _)| position.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(pirates.len(), 2);
+        assert_ne!(pirates[0], pirates[1]);
+        let map = world.resource::<Map>();
+        let player_position = world.get::<Position>(player).unwrap();
+        for pirate in pirates {
+            assert_ne!(&pirate, player_position);
+            assert_eq!(
+                map.tiles[map.xy_idx(pirate.x, pirate.y)],
+                MapTileType::Space
+            );
+        }
+        assert_eq!(world.resource::<GameLog>().entries(), arrival_log);
+
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::IncrementTime);
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<GameTime>().tick, deadline + 1);
+        assert_eq!(world.query::<&Pirate>().iter(world).count(), 2);
+
+        world.insert_resource(MapOverride(MapKind::EmptySpace));
+        enter_next_level(&mut app);
+        let world = app.world_mut();
+        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+        assert!(world.query::<&PendingAmbush>().iter(world).next().is_none());
     }
 }

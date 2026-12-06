@@ -30,5 +30,7 @@ pub mod inventory;
 
 pub mod main_menu;
 
+pub(crate) mod ambush;
+
 #[cfg(test)]
 pub(crate) mod test_support;
