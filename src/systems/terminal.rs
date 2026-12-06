@@ -724,7 +724,7 @@ mod tests {
         let map = app.world().resource::<Map>();
         for (map_idx, terminal_idx, glyph, foreground) in [
             (0, lit_idx - 1, '$', css::YELLOW),
-            (2, lit_idx + 1, 'A', css::SILVER),
+            (2, lit_idx + 1, 'A', Srgba::hex("#918A80").unwrap()),
             (3, lit_idx + 2, 'O', css::SEA_GREEN),
         ] {
             let background = map.starlight_color(map_idx);
