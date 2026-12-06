@@ -53,8 +53,17 @@ def build_diagram() -> Digraph:
             "MainMenu\nbutton_system\nEnter: setup_main_menu\nExit: cleanup_menu",
             fillcolor="#F1F4F7",
         )
-        navigation.node("NewGame", "NewGame\nEnter: build_new_map", fillcolor="#F1F4F7")
-        navigation.node("NextLevel", "NextLevel\nEnter: build_new_map", fillcolor="#F1F4F7")
+        navigation.node(
+            "NewGame",
+            "NewGame\nEnter: build_new_map\nStart in empty space",
+            fillcolor="#F1F4F7",
+        )
+        navigation.node(
+            "NextLevel",
+            "NextLevel\nEnter: build_new_map\n"
+            "Clear the old level and build the next map",
+            fillcolor="#F1F4F7",
+        )
         navigation.node("Exit", "Exit application", shape="oval", fillcolor="#F1F4F7")
         navigation.node("nav_input", "AwaitingInput\nSee turn loop", style="rounded,dashed,filled")
         navigation.node("nav_tick", "IncrementTime\nSee turn loop", style="rounded,dashed,filled")
@@ -72,20 +81,50 @@ def build_diagram() -> Digraph:
             row.attr(rank="same")
             row.node("MainMenu")
             row.node("Exit")
-            row.node("nav_input")
 
         navigation.edge("MainMenu", "Exit", "Quit")
         navigation.edge("MainMenu", "NewGame", "New Game")
         navigation.edge("NewGame", "nav_tick")
         navigation.edge("nav_input", "NextLevel", "Enter wormhole")
         navigation.edge("NextLevel", "nav_tick")
-        navigation.edge("nav_input", "InventoryMenu", "I: Cargo · G: Pickup")
+        navigation.edge("nav_input", "InventoryMenu", "I: Cargo · G: Open loot")
         navigation.edge(
-            "InventoryMenu", "nav_input", "Close, cancel, or\nno units picked up", constraint="false"
+            "InventoryMenu",
+            "nav_input",
+            "Close, cancel, invalid loot,\nor no units picked up",
+            constraint="false",
         )
-        navigation.edge("InventoryMenu", "nav_ai", "Pick up cargo")
+        navigation.edge("InventoryMenu", "nav_ai", "Pick up cargo\n1 tick per unit")
         navigation.edge("InventoryMenu", "DropCargo", "D: Drop cargo")
         navigation.edge("DropCargo", "InventoryMenu", "Cancel or discard", constraint="false")
+
+        with navigation.subgraph(name="cluster_next_level") as builders:
+            builders.attr(
+                label="NextLevel: map builders",
+                fontname="sans-serif",
+                color="#B5C2CF",
+                style="rounded",
+                margin="16",
+            )
+            builders.node(
+                "ChooseMapBuilder",
+                "Choose map builder\nOverride: TRADER_NEXT_MAP",
+                shape="diamond",
+                fillcolor="#F1F4F7",
+            )
+            builders.node(
+                "EmptySpaceBuilder",
+                "EmptySpaceBuilder\nStar system with planets, moons,\nand pirate encounters",
+                fillcolor="#F1F4F7",
+            )
+            builders.node(
+                "GraveyardBuilder",
+                "GraveyardBuilder\nWrecks and asteroids, passive satellites,\nand a delayed pirate ambush",
+                fillcolor="#F1F4F7",
+            )
+            builders.edge("ChooseMapBuilder", "EmptySpaceBuilder", "75% normally")
+            builders.edge("ChooseMapBuilder", "GraveyardBuilder", "25% normally")
+        navigation.edge("NextLevel", "ChooseMapBuilder", "Map generation", style="dashed")
 
     with diagram.subgraph(name="cluster_turn") as turn:
         turn.attr(
@@ -96,8 +135,14 @@ def build_diagram() -> Digraph:
             margin="16",
         )
         phases = [
-            ("IncrementTime", "increment_time"),
-            ("RunAI", "pirate_ai"),
+            ("IncrementTime", "increment_time\nthen spawn_due_ambush\nthen map_indexing"),
+            (
+                "RunAI",
+                "pirate_ai → map_indexing\n"
+                "Nearest reachable hostile\n"
+                "Target ties prefer player\n"
+                "Equal routes favor the more direct first step",
+            ),
             ("RunCombat", "melee_combat_system"),
             ("RunDamage", "damage_system"),
             ("DeleteDead", "delete_the_dead"),
@@ -105,12 +150,18 @@ def build_diagram() -> Digraph:
         ]
         for state, system in phases:
             turn.node(state, f"{state}\n{system}", group="turn")
-        turn.node("AwaitingInput", "AwaitingInput\nplayer_input\nEnter: complete_wreck_search")
+        turn.node(
+            "AwaitingInput",
+            "AwaitingInput\n"
+            "Enter: complete_wreck_search\n"
+            "map_indexing → player_input\n"
+            "Bumping a neutral blocker costs no turn",
+        )
         turn.node("GameOver", "GameOver\nPlayer died", fillcolor="#FCEEEE")
 
         turn.edge("IncrementTime", "RunAI", "Still waiting", weight="10")
         turn.edge("IncrementTime", "AwaitingInput", "Ready to act")
-        turn.edge("AwaitingInput", "RunAI", "Move, attack, wait,\nor search wreck")
+        turn.edge("AwaitingInput", "RunAI", "Move, bump hostile, wait,\nor start wreck search (3 ticks)")
         for (source, _), (target, _) in zip(phases[1:], phases[2:]):
             label = "Player survived" if source == "DeleteDead" else ""
             turn.edge(source, target, label, weight="10")
@@ -118,9 +169,20 @@ def build_diagram() -> Digraph:
         turn.edge("RunTimers", "loop_back", "Next tick", weight="10")
         turn.edge("DeleteDead", "GameOver", "Player died")
 
+    diagram.edge(
+        "AwaitingInput:w",
+        "nav_input:e",
+        "Menu or level change",
+        style="dashed",
+        constraint="false",
+    )
+
     with diagram.subgraph() as row:
         row.attr(rank="same")
         row.edge("MainMenu", "IncrementTime", style="invis")
+    with diagram.subgraph() as row:
+        row.attr(rank="same")
+        row.edge("nav_input", "AwaitingInput", style="invis")
 
     return diagram
 
