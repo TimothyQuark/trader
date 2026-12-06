@@ -6,6 +6,8 @@
             glyph: 'p',
             fg: "#FF0000",
             chassis: "chassis_pirate_small",
+            faction: "pirates",
+            ai: PursueHostiles,
             cargo_rolls: [
                 (item: "item_spices", chance: 0.40, min_quantity: 1, max_quantity: 3),
                 (item: "item_plastics", chance: 0.25, min_quantity: 1, max_quantity: 2),
@@ -17,6 +19,8 @@
             glyph: 'P',
             fg: "#FF0000",
             chassis: "chassis_pirate_big",
+            faction: "pirates",
+            ai: PursueHostiles,
             visible_stacks: [],
             hidden_stacks: [(item: "item_repair_kit", quantity: 1)],
             cargo_rolls: [],
@@ -27,12 +31,23 @@
             glyph: 'P',
             fg: "#FF0000",
             chassis: "chassis_pirate_big",
+            faction: "pirates",
+            ai: PursueHostiles,
             visible_stacks: [],
             hidden_stacks: [(item: "item_repair_kit", quantity: 2)],
             cargo_rolls: [
                 (item: "item_spices", chance: 0.40, min_quantity: 2, max_quantity: 5),
                 (item: "item_plastics", chance: 0.25, min_quantity: 2, max_quantity: 5),
             ],
+        ),
+        (
+            id: "satellite",
+            name: "Satellite",
+            glyph: '+',
+            fg: "#097ae5",
+            chassis: "chassis_satellite",
+            faction: "neutral",
+            hidden_stacks: [(item: "item_scrap", quantity: 3)],
         ),
     ],
     tables: [
@@ -49,6 +64,15 @@
                 (target: Ship("rare_pirate"), weight: 2, weight_per_depth: 1),
                 (target: Debris, weight: 0),
                 (target: Nothing, weight: 2),
+            ],
+        ),
+        (
+            id: "graveyard",
+            // Two independent 50/50 rolls: 25% zero, 50% one, 25% two satellites.
+            attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
+            entries: [
+                (target: Ship("satellite"), weight: 1),
+                (target: Nothing, weight: 1),
             ],
         ),
         (

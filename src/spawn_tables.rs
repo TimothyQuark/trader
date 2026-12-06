@@ -10,7 +10,11 @@ use rand::{distr::weighted::WeightedIndex, RngExt};
 use serde::{de, Deserialize, Deserializer};
 
 use crate::{
-    components::inventory::ItemStack,
+    components::{
+        inventory::ItemStack,
+        ships::{Faction, ShipAi},
+    },
+    faction_catalog::FactionCatalog,
     item_catalog::{ItemCatalog, ItemId},
     ship_chassis::ShipChassisCatalog,
     text::cp437_index,
@@ -18,6 +22,7 @@ use crate::{
 
 pub const SPAWN_TABLES_PATH: &str = "assets/data/spawn_tables.ron";
 pub const EMPTY_SPACE_TABLE: &str = "empty_space";
+pub(crate) const GRAVEYARD_TABLE: &str = "graveyard";
 pub(crate) const GRAVEYARD_AMBUSH_TABLE: &str = "graveyard_ambush";
 
 #[derive(Debug, Deserialize)]
@@ -27,7 +32,7 @@ struct SpawnFile {
     tables: Vec<SpawnTable>,
 }
 
-/// Template for a spawned ship, including its appearance, chassis, and starting cargo.
+/// Template for a spawned ship, including its allegiance, behavior, and loadout.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnShip {
@@ -40,6 +45,9 @@ pub struct SpawnShip {
     )]
     pub fg: Color,
     pub chassis: String,
+    pub faction: Faction,
+    #[serde(default)]
+    pub ai: ShipAi,
     #[serde(default)]
     pub visible_stacks: Vec<ItemStack>,
     #[serde(default)]
@@ -208,10 +216,11 @@ impl SpawnTables {
         path: &Path,
         chassis: &ShipChassisCatalog,
         items: &ItemCatalog,
+        factions: &FactionCatalog,
     ) -> Result<Self, String> {
         let contents = fs::read_to_string(path)
             .map_err(|error| format!("{}: could not read file: {error}", path.display()))?;
-        Self::parse(&contents, chassis, items)
+        Self::parse(&contents, chassis, items, factions)
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 
@@ -220,6 +229,7 @@ impl SpawnTables {
         contents: &str,
         chassis: &ShipChassisCatalog,
         items: &ItemCatalog,
+        factions: &FactionCatalog,
     ) -> Result<Self, String> {
         let file: SpawnFile =
             ron::from_str(contents).map_err(|error| format!("invalid RON: {error}"))?;
@@ -241,6 +251,9 @@ impl SpawnTables {
             }
             if chassis.get(&ship.chassis).is_none() {
                 problems.push(format!("ship {id:?}: unknown chassis {:?}", ship.chassis));
+            }
+            if !factions.contains(&ship.faction.0) {
+                problems.push(format!("ship {id:?}: unknown faction {:?}", ship.faction.0));
             }
             ship.validate_cargo(items, &mut problems);
             if ships.insert(id.clone(), ship).is_some() {
@@ -273,7 +286,7 @@ impl SpawnTables {
             }
         }
 
-        for id in [EMPTY_SPACE_TABLE, GRAVEYARD_AMBUSH_TABLE] {
+        for id in [EMPTY_SPACE_TABLE, GRAVEYARD_TABLE, GRAVEYARD_AMBUSH_TABLE] {
             if !tables.contains_key(id) {
                 problems.push(format!("missing required spawn table {id:?}"));
             }
@@ -308,13 +321,14 @@ mod tests {
 
     use super::*;
     use crate::{
+        faction_catalog::{test_faction_catalog, FACTIONS_PATH},
         item_catalog::{test_item_catalog, ITEMS_PATH},
         ship_chassis::{test_catalog, SHIP_CHASSIS_PATH},
     };
 
     const TABLES: &str = r#"(
         ships: [
-            (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small"),
+            (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small", faction: "pirates"),
         ],
         tables: [
             (id: "empty_space", attempts: (min: 1, max: 1, offset: -2, per_depth: 2), entries: [
@@ -325,22 +339,46 @@ mod tests {
             (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0), entries: [
                 (target: Ship("escort"), weight: 1),
             ]),
+            (id: "graveyard", attempts: (min: 0, max: 0, offset: 0, per_depth: 0), entries: [
+                (target: Nothing, weight: 1),
+            ]),
         ],
     )"#;
 
     #[test]
-    fn shipped_spawn_tables_match_the_shipped_chassis_and_items() {
+    fn shipped_spawn_tables_match_catalogs_and_keep_satellites_out_of_ambushes() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let chassis = ShipChassisCatalog::load(&root.join(SHIP_CHASSIS_PATH)).unwrap();
         let items = ItemCatalog::load(&root.join(ITEMS_PATH)).unwrap();
-        SpawnTables::load(&root.join(SPAWN_TABLES_PATH), &chassis, &items)
+        let factions = FactionCatalog::load(&root.join(FACTIONS_PATH)).unwrap();
+        let tables = SpawnTables::load(&root.join(SPAWN_TABLES_PATH), &chassis, &items, &factions)
             .unwrap_or_else(|error| panic!("{error}"));
+        let graveyard = tables.table(GRAVEYARD_TABLE);
+        let mut rng = StdRng::seed_from_u64(42);
+        for depth in [1, 10] {
+            assert_eq!(graveyard.attempt_count(depth, &mut rng), 2);
+            assert_eq!(graveyard.distribution(depth).weight(0), Some(1));
+            assert_eq!(graveyard.distribution(depth).weight(1), Some(1));
+        }
+        let [satellite, empty] = graveyard.entries.as_slice() else {
+            panic!("expected exactly two graveyard spawn outcomes");
+        };
+        assert!(matches!(&satellite.target, SpawnTarget::Ship(id) if id == "satellite"));
+        assert!(matches!(empty.target, SpawnTarget::Nothing));
+        assert!(tables.table(GRAVEYARD_AMBUSH_TABLE).entries.iter().all(|entry| {
+            matches!(&entry.target, SpawnTarget::Ship(id) if tables.ship(id).faction.0 == "pirates")
+        }));
     }
 
     #[test]
     fn spawn_table_scales_attempts_and_weights_by_depth() {
-        let catalog =
-            SpawnTables::parse(TABLES, &test_catalog(1000), &test_item_catalog()).unwrap();
+        let catalog = SpawnTables::parse(
+            TABLES,
+            &test_catalog(1000),
+            &test_item_catalog(),
+            &test_faction_catalog(),
+        )
+        .unwrap();
         let table = catalog.table(EMPTY_SPACE_TABLE);
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -359,8 +397,13 @@ mod tests {
     #[test]
     fn spawn_table_caps_attempts_after_depth_scaling() {
         let capped = TABLES.replace("per_depth: 2)", "per_depth: 2, max_rolls: 2)");
-        let catalog =
-            SpawnTables::parse(&capped, &test_catalog(1000), &test_item_catalog()).unwrap();
+        let catalog = SpawnTables::parse(
+            &capped,
+            &test_catalog(1000),
+            &test_item_catalog(),
+            &test_faction_catalog(),
+        )
+        .unwrap();
         let table = catalog.table(EMPTY_SPACE_TABLE);
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -379,7 +422,8 @@ mod tests {
             "glyph: 'e', visible_stacks: [], hidden_stacks: [], cargo_rolls: []",
         );
         for contents in [TABLES, &explicit] {
-            let catalog = SpawnTables::parse(contents, &chassis, &items).unwrap();
+            let catalog =
+                SpawnTables::parse(contents, &chassis, &items, &test_faction_catalog()).unwrap();
             let ship = catalog.ship("escort");
             assert!(ship.visible_stacks.is_empty());
             assert!(ship.hidden_stacks.is_empty());
@@ -399,7 +443,13 @@ mod tests {
              hidden_stacks: [(item: \"item_plastics\", quantity: 2)], \
              cargo_rolls: [(item: \"item_spices\", chance: 0.0, min_quantity: 1, max_quantity: 3)]",
         );
-        let error = SpawnTables::parse(&contents, &test_catalog(1000), &items).unwrap_err();
+        let error = SpawnTables::parse(
+            &contents,
+            &test_catalog(1000),
+            &items,
+            &test_faction_catalog(),
+        )
+        .unwrap_err();
         for expected in [
             "ship \"escort\": visible_stacks references unknown item \"item_scrap\"",
             "ship \"escort\": hidden_stacks references unknown item \"item_plastics\"",
@@ -413,10 +463,23 @@ mod tests {
     fn spawn_tables_reject_invalid_entries_and_references() {
         let chassis = test_catalog(1000);
         let items = test_item_catalog();
+        let factions = test_faction_catalog();
         for (contents, expected) in [
             (
                 TABLES.replace("chassis_pirate_small", "no_such_chassis"),
                 "unknown chassis \"no_such_chassis\"",
+            ),
+            (
+                TABLES.replace(r#", faction: "pirates""#, ""),
+                "missing field named `faction`",
+            ),
+            (
+                TABLES.replace(r#"faction: "pirates""#, r#"faction: "unregistered""#),
+                "ship \"escort\": unknown faction \"unregistered\"",
+            ),
+            (
+                TABLES.replace(r#"faction: "pirates""#, r#"faction: "pirates", ai: PursueSomeone"#),
+                "PursueSomeone",
             ),
             (TABLES.replace("'e'", "'🚀'"), "unsupported glyph"),
             (
@@ -466,6 +529,10 @@ mod tests {
                 "missing required spawn table \"graveyard_ambush\"",
             ),
             (
+                TABLES.replace("\"graveyard\"", "\"other_room\""),
+                "missing required spawn table \"graveyard\"",
+            ),
+            (
                 TABLES.replace("min: 1", "min: 2"),
                 "attempts.min exceeds attempts.max",
             ),
@@ -475,9 +542,9 @@ mod tests {
             ),
             (
                 TABLES.replace(
-                    "id: \"escort\", name: \"Escort\", glyph: 'e', chassis: \"chassis_pirate_small\"),",
-                    "id: \"escort\", name: \"Escort\", glyph: 'e', chassis: \"chassis_pirate_small\"),\
-                     (id: \"escort\", name: \"Duplicate\", glyph: 'd', chassis: \"chassis_pirate_small\"),",
+                    "faction: \"pirates\"),",
+                    "faction: \"pirates\"),\
+                     (id: \"escort\", name: \"Duplicate\", glyph: 'd', chassis: \"chassis_pirate_small\", faction: \"neutral\"),",
                 ),
                 "duplicate spawn ship ID \"escort\"",
             ),
@@ -486,7 +553,7 @@ mod tests {
                 "offsat",
             ),
         ] {
-            let error = SpawnTables::parse(&contents, &chassis, &items).unwrap_err();
+            let error = SpawnTables::parse(&contents, &chassis, &items, &factions).unwrap_err();
             assert!(error.contains(expected), "expected {expected:?} in {error}");
         }
     }

@@ -1,0 +1,11 @@
+(
+    factions: ["player", "pirates", "traders", "neutral"],
+
+    // Applies to every other faction unless an explicit relationship overrides it.
+    hostile_to_others: ["pirates"],
+
+    // Relationships are directional. Omitted pairs are neutral by default.
+    relationships: [
+        (from: "player", to: "pirates", attitude: Hostile),
+    ],
+)

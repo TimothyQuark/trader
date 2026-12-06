@@ -52,5 +52,22 @@
                 ranged_dmg: 1,
             ),
         ),
+        (
+            id: "chassis_satellite",
+            cargo_capacity: 50,
+            stats: (
+                starting_fuel: 0,
+                speed: 0,
+                max_health: 5,
+                health_regen: 0,
+                armor: 20,
+                max_shields: 0,
+                shield_regen: 0,
+                melee_speed: 0,
+                melee_dmg: 0,
+                ranged_speed: 0,
+                ranged_dmg: 0,
+            ),
+        ),
     ],
 )

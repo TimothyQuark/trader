@@ -1,7 +1,5 @@
 //! Places encounters from spawn tables and creates or merges debris piles.
 
-use std::collections::HashMap;
-
 use bevy::{color::palettes::css, prelude::*};
 use rand::{distr::Distribution, rngs::StdRng, RngExt, SeedableRng};
 
@@ -11,7 +9,7 @@ use crate::{
         inventory::{Debris, Inventory, WreckSearchState},
         map::{BlockTile, Position},
         rendering::Renderable,
-        ships::{Pirate, Ship},
+        ships::Ship,
         timers::WaitTimer,
     },
     geometry::Rect,
@@ -75,22 +73,14 @@ pub(crate) fn spawn_region(
     }
 
     let distribution = table.distribution(map_depth);
-    let mut spawn_points = HashMap::with_capacity(num_spawns);
     for _ in 0..num_spawns {
-        let array_index = rng.random_range(0..areas.len());
-
-        let map_idx = areas[array_index];
+        let map_idx = areas.swap_remove(rng.random_range(0..areas.len()));
         let entry = &table.entries[distribution.sample(&mut rng)];
-        spawn_points.insert(map_idx, &entry.target);
-        areas.remove(array_index);
-    }
-
-    for (map_idx, target) in spawn_points {
-        spawn_random_entity(commands, map_idx, target, map, spawn_tables, chassis);
+        spawn_encounter(commands, map_idx, &entry.target, map, spawn_tables, chassis);
     }
 }
 
-fn spawn_random_entity(
+fn spawn_encounter(
     commands: &mut Commands,
     map_idx: usize,
     target: &SpawnTarget,
@@ -103,20 +93,26 @@ fn spawn_random_entity(
 
     match target {
         SpawnTarget::Ship(id) => {
-            pirate(commands, x, y, spawn_tables.ship(id), chassis);
+            spawn_ship(commands, x, y, spawn_tables.ship(id), chassis);
         }
         SpawnTarget::Debris => spawn_debris(commands, x, y, Inventory::default()),
         SpawnTarget::Nothing => {}
     }
 }
 
-/// Spawns a pirate from a chassis and equips it with the template's fixed and rolled cargo.
-fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &ShipChassisCatalog) {
+/// Spawns a ship with the template's faction, behavior, and fixed and rolled cargo.
+fn spawn_ship(
+    commands: &mut Commands,
+    x: i32,
+    y: i32,
+    ship: &SpawnShip,
+    chassis: &ShipChassisCatalog,
+) {
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
     let (chassis, stats, mut cargo) = chassis
         .get(&ship.chassis)
-        .unwrap_or_else(|| panic!("missing validated pirate chassis {:?}", ship.chassis))
+        .unwrap_or_else(|| panic!("missing validated ship chassis {:?}", ship.chassis))
         .spawn_components();
     for roll in &ship.cargo_rolls {
         if rng.random_bool(roll.chance) {
@@ -142,8 +138,7 @@ fn pirate(commands: &mut Commands, x: i32, y: i32, ship: &SpawnShip, chassis: &S
             bg: None,
             render_order: 2,
         })
-        .insert(Pirate)
-        .insert(Ship)
+        .insert((Ship, ship.faction.clone(), ship.ai))
         .insert(GameName {
             name: ship.name.clone(),
             l_name: None,
@@ -251,7 +246,8 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
 mod tests {
     use super::*;
     use crate::{
-        components::ships::{ShipChassis, ShipStats},
+        components::ships::{Faction, ShipAi, ShipChassis, ShipStats},
+        faction_catalog::test_faction_catalog,
         item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
     };
@@ -264,9 +260,11 @@ mod tests {
         let tables = SpawnTables::parse(
             r##"(
                 ships: [
-                    (id: "escort", name: "Test Escort", glyph: 'e', chassis: "chassis_pirate_small"),
+                    (id: "escort", name: "Test Escort", glyph: 'e', chassis: "chassis_pirate_small",
+                     faction: "traders"),
                     (
                         id: "raider", name: "Test Raider", glyph: 'r', chassis: "chassis_pirate_big",
+                        faction: "pirates", ai: PursueHostiles,
                         fg: "#00FF00",
                         visible_stacks: [(item: "item_scrap", quantity: 2)],
                         hidden_stacks: [(item: "item_repair_kit", quantity: 3)],
@@ -283,10 +281,13 @@ mod tests {
                       entries: [(target: Ship("raider"), weight: 1)]),
                     (id: "graveyard_ambush", attempts: (min: 2, max: 3, offset: 0, per_depth: 0),
                       entries: [(target: Ship("escort"), weight: 1)]),
+                    (id: "graveyard", attempts: (min: 0, max: 0, offset: 0, per_depth: 0),
+                      entries: [(target: Nothing, weight: 1)]),
                 ],
             )"##,
             &chassis,
             &test_item_catalog(),
+            &test_faction_catalog(),
         )
         .unwrap();
         app.insert_resource(chassis)
@@ -307,19 +308,29 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let mut pirates = world.query_filtered::<(
+        let mut spawned = world.query_filtered::<(
             &Position,
             &GameName,
             &Renderable,
             &ShipChassis,
             &ShipStats,
             &Inventory,
-        ), With<Pirate>>();
-        let mut ships: Vec<_> = pirates.iter(world).collect();
+            &Faction,
+            &ShipAi,
+        ), With<Ship>>();
+        let mut ships: Vec<_> = spawned.iter(world).collect();
         ships.sort_by_key(|(position, ..)| position.x);
         assert_eq!(ships.len(), 2);
-        let (_, _, escort_renderable, _, _, escort_cargo) = ships[0];
-        let (_, _, raider_renderable, _, _, raider_cargo) = ships[1];
+        let (_, _, escort_renderable, _, _, escort_cargo, escort_faction, escort_ai) = ships[0];
+        let (_, _, raider_renderable, _, _, raider_cargo, raider_faction, raider_ai) = ships[1];
+        assert_eq!(
+            (escort_faction.0.as_str(), *escort_ai),
+            ("traders", ShipAi::Passive)
+        );
+        assert_eq!(
+            (raider_faction.0.as_str(), *raider_ai),
+            ("pirates", ShipAi::PursueHostiles)
+        );
         assert_eq!(escort_renderable.fg, Color::srgb(1.0, 0.0, 0.0));
         assert_eq!(raider_renderable.fg, Color::srgb(0.0, 1.0, 0.0));
         assert!(escort_cargo.stacks().is_empty());
@@ -333,7 +344,7 @@ mod tests {
         assert_eq!(surviving.quantity(REPAIR_KIT_ID), 3);
 
         for (
-            (position, name, renderable, chassis, stats, cargo),
+            (position, name, renderable, chassis, stats, cargo, ..),
             (x, expected_name, glyph, id, health, capacity),
         ) in ships.into_iter().zip([
             (1, "Test Escort", 'e', "chassis_pirate_small", 3, 75),

@@ -22,6 +22,15 @@ pub enum MapTileType {
     Asteroids,   // Space debris. Blocker
 }
 
+impl MapTileType {
+    pub(crate) fn blocks_movement(self) -> bool {
+        match self {
+            Self::Placeholder | Self::Wall | Self::Star(_) | Self::Asteroids => true,
+            Self::Space | Self::Wormhole | Self::Planet | Self::Moon => false,
+        }
+    }
+}
+
 /// The current level's terrain and per-tile data, stored in row-major order.
 #[derive(Clone, Resource)]
 pub struct Map {
@@ -143,20 +152,8 @@ impl Map {
 
     /// Resets the blocked-tile flags from terrain alone; map indexing adds entity blockers.
     pub fn populate_blocked(&mut self) {
-        for (i, tile) in self.tiles.iter_mut().enumerate() {
-            // Explicit match statement so I never accidentally forget to define a tile type. Wasteful, but safer
-            let mut blocked = false;
-            match tile {
-                MapTileType::Placeholder => blocked = true,
-                MapTileType::Wall => blocked = true,
-                MapTileType::Space => {}
-                MapTileType::Wormhole => {}
-                MapTileType::Planet => {}
-                MapTileType::Star(_) => blocked = true,
-                MapTileType::Moon => {}
-                MapTileType::Asteroids => blocked = true,
-            }
-            self.blocked_tiles[i] = blocked;
+        for (blocked, tile) in self.blocked_tiles.iter_mut().zip(&self.tiles) {
+            *blocked = tile.blocks_movement();
         }
     }
 

@@ -7,9 +7,10 @@ use crate::{
         common::GameName,
         map::Position,
         rendering::Renderable,
-        ships::{Player, Ship},
+        ships::{Faction, Player, Ship},
         timers::{HealthTimer, WaitTimer},
     },
+    faction_catalog::PLAYER_FACTION_ID,
     item_catalog::REPAIR_KIT_ID,
     ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
 };
@@ -31,6 +32,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
         .spawn_empty()
         .insert(Player)
         .insert(Ship)
+        .insert(Faction(PLAYER_FACTION_ID.to_owned()))
         .insert(Name::new("Player")) // Used by Bevy, can see name in WorldDebugger
         .insert(GameName {
             name: String::from("Enterprise"),
@@ -74,10 +76,11 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let (chassis, stats, cargo) = world
-            .query_filtered::<(&ShipChassis, &ShipStats, &Inventory), With<Player>>()
+        let (chassis, stats, cargo, faction) = world
+            .query_filtered::<(&ShipChassis, &ShipStats, &Inventory, &Faction), With<Player>>()
             .single(world)
             .unwrap();
+        assert_eq!(faction.0, PLAYER_FACTION_ID);
         assert_eq!(chassis.0, INITIAL_PLAYER_CHASSIS);
         assert_eq!(stats.fuel, 41);
         assert_eq!((stats.curr_health, stats.max_health), (14, 14));

@@ -12,8 +12,8 @@ use crate::{
     geometry::Rect,
     item_catalog::{ItemCatalog, REPAIR_KIT_ID},
     ship_chassis::ShipChassisCatalog,
-    spawn_tables::SpawnTables,
-    spawner::spawn_wreck,
+    spawn_tables::{SpawnTables, GRAVEYARD_TABLE},
+    spawner::{spawn_region, spawn_wreck},
     systems::map::{Map, MapTileType},
 };
 
@@ -39,13 +39,15 @@ const WRECK_COUNT: RangeInclusive<usize> = 2..=8; // Wrecks per cluster
 
 pub(super) struct GraveyardBuilder {
     map: Map,
+    depth: i32,
     wreck_sites: Vec<usize>,
 }
 
 impl GraveyardBuilder {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(depth: i32) -> Self {
         Self {
             map: Map::new(40, 24),
+            depth,
             wreck_sites: Vec::new(),
         }
     }
@@ -100,10 +102,12 @@ impl GraveyardBuilder {
 
     /// Leaves connected layouts intact; otherwise sketches two routes before carving either.
     fn ensure_exit_routes(&mut self, start: usize, exit: usize) {
+        // If a route already exists, no need to clear asteroids.
         if find_route(&self.map, start, exit, None, &[]).is_some() {
             return;
         }
 
+        // If no route exists, clear asteroids along two different paths
         // The outer wall is the only permanent barrier in this builder's terrain.
         let first = find_route(&self.map, start, exit, Some(ASTEROID_ROUTE_COST), &[])
             .expect("graveyard interior can be crossed by clearing asteroids");
@@ -148,6 +152,32 @@ impl GraveyardBuilder {
         }
 
         info!(total_wreck_sites = self.wreck_sites.len());
+    }
+
+    /// Keeps one complete route open even when several encounters block tiles.
+    fn encounter_tiles(&self) -> Vec<usize> {
+        let player = self.get_starting_position();
+        let start = self.map.xy_idx(player.x, player.y);
+        let exit = self
+            .map
+            .tiles
+            .iter()
+            .position(|&tile| tile == MapTileType::Wormhole)
+            .expect("graveyard has a wormhole");
+        let escape_route = find_route(&self.map, start, exit, None, &[])
+            .expect("graveyard generation ensures an escape route");
+
+        self.map
+            .tiles
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tile)| {
+                (*tile == MapTileType::Space
+                    && !escape_route.contains(&index)
+                    && !self.wreck_sites.contains(&index))
+                .then_some(index)
+            })
+            .collect()
     }
 }
 
@@ -242,8 +272,8 @@ impl MapBuilder for GraveyardBuilder {
         &mut self,
         commands: &mut Commands,
         items: &ItemCatalog,
-        _chassis: &ShipChassisCatalog,
-        _spawn_tables: &SpawnTables,
+        chassis: &ShipChassisCatalog,
+        spawn_tables: &SpawnTables,
     ) {
         let mut rng = rand::rng();
         for &index in &self.wreck_sites {
@@ -258,6 +288,15 @@ impl MapBuilder for GraveyardBuilder {
             }
             spawn_wreck(commands, x as i32, y as i32, cargo);
         }
+        spawn_region(
+            commands,
+            self.encounter_tiles(),
+            &self.map,
+            self.depth,
+            spawn_tables.table(GRAVEYARD_TABLE),
+            spawn_tables,
+            chassis,
+        );
     }
 
     fn get_map(&self) -> Map {
@@ -281,8 +320,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encounter_tiles_leave_the_only_escape_route_and_wrecks_open() {
+        let mut builder = GraveyardBuilder::new(2);
+        builder.map.tiles.fill(MapTileType::Wall);
+        let start = builder.get_starting_position();
+        let exit = builder.map.xy_idx(8, start.y);
+        for x in start.x..8 {
+            let index = builder.map.xy_idx(x, start.y);
+            builder.map.tiles[index] = MapTileType::Space;
+        }
+        builder.map.tiles[exit] = MapTileType::Wormhole;
+
+        let wreck = builder.map.xy_idx(3, start.y + 1);
+        builder.map.tiles[wreck] = MapTileType::Space;
+        builder.wreck_sites.push(wreck);
+        let satellite_site = builder.map.xy_idx(5, start.y + 1);
+        builder.map.tiles[satellite_site] = MapTileType::Space;
+
+        assert_eq!(builder.encounter_tiles(), vec![satellite_site]);
+    }
+
+    #[test]
     fn graveyards_have_the_requested_clusters_and_a_reachable_exit() {
-        let mut builder = GraveyardBuilder::new();
+        let mut builder = GraveyardBuilder::new(2);
         let mut observed_sectors = HashSet::new();
         let mut asteroids_on_edges = [false; 3];
         for cluster_count in 0..=*ASTEROID_CLUSTER_COUNT.end() {
@@ -372,7 +432,7 @@ mod tests {
 
     #[test]
     fn blocked_exit_gets_two_routes_without_clearing_an_entire_asteroid_barrier() {
-        let mut builder = GraveyardBuilder::new();
+        let mut builder = GraveyardBuilder::new(2);
         let map = &mut builder.map;
         let barrier_x = map.width as i32 / 2;
         let top = map.height as i32 - 1;

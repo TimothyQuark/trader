@@ -22,6 +22,7 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::{
+    faction_catalog::{FactionCatalog, FACTIONS_PATH},
     item_catalog::{ItemCatalog, ITEMS_PATH},
     map_builders::{build_new_map, configure_map_override},
     resources::RunProgress,
@@ -47,6 +48,7 @@ use crate::{
     },
 };
 
+pub mod faction_catalog;
 mod geometry;
 pub mod item_catalog;
 mod logging;
@@ -95,6 +97,7 @@ fn main() -> AppExit {
     configure_map_override(&mut app);
 
     let asset_base = FileAssetReader::get_base_path();
+
     let items_path = asset_base.join(ITEMS_PATH);
     let items = match ItemCatalog::load(&items_path) {
         Ok(items) => items,
@@ -112,14 +115,25 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let spawn_tables =
-        match SpawnTables::load(&asset_base.join(SPAWN_TABLES_PATH), &chassis, &items) {
-            Ok(spawn_tables) => spawn_tables,
-            Err(error) => {
-                error!("Could not load spawn tables: {error}");
-                return AppExit::error();
-            }
-        };
+    let factions = match FactionCatalog::load(&asset_base.join(FACTIONS_PATH)) {
+        Ok(factions) => factions,
+        Err(error) => {
+            error!("Could not load faction catalog: {error}");
+            return AppExit::error();
+        }
+    };
+    let spawn_tables = match SpawnTables::load(
+        &asset_base.join(SPAWN_TABLES_PATH),
+        &chassis,
+        &items,
+        &factions,
+    ) {
+        Ok(spawn_tables) => spawn_tables,
+        Err(error) => {
+            error!("Could not load spawn tables: {error}");
+            return AppExit::error();
+        }
+    };
 
     // Terminal resource
     let terminal = Terminal::default();
@@ -128,6 +142,7 @@ fn main() -> AppExit {
     // App Builder.
     app.insert_resource(items)
         .insert_resource(chassis)
+        .insert_resource(factions)
         .insert_resource(spawn_tables)
         .add_plugins(
             DefaultPlugins
@@ -186,9 +201,16 @@ fn main() -> AppExit {
         )
         .add_systems(
             Update,
-            player_input.run_if(in_state(AppState::AwaitingInput)),
+            player_input
+                .after(map_indexing)
+                .run_if(in_state(AppState::AwaitingInput)),
         )
-        .add_systems(Update, pirate_ai.run_if(in_state(AppState::RunAI)))
+        .add_systems(
+            Update,
+            pirate_ai
+                .before(map_indexing)
+                .run_if(in_state(AppState::RunAI)),
+        )
         .add_systems(
             Update,
             melee_combat_system.run_if(in_state(AppState::RunCombat)),

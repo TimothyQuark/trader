@@ -1,14 +1,25 @@
 //! Ship identity, allegiance, and runtime stats for movement and combat.
 
 use bevy::prelude::*;
+use serde::Deserialize;
 
 /// Component that identifies the Player ship
 #[derive(Component)]
 pub struct Player;
 
-/// Component that identifies a Pirate
-#[derive(Component)]
-pub struct Pirate;
+/// The ship's faction ID as defined in the faction catalog.
+#[derive(Component, Debug, Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Faction(pub String);
+
+/// Autonomous behavior selected independently of the ship's faction.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum ShipAi {
+    #[default]
+    Passive,
+    #[serde(alias = "PursuePlayer")]
+    PursueHostiles,
+}
 
 /// Component that identifies a Ship
 #[derive(Component)]

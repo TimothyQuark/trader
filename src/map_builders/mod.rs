@@ -103,7 +103,7 @@ pub fn build_new_map(
     };
     let mut result: Box<dyn MapBuilder> = match kind {
         MapKind::EmptySpace => Box::new(EmptySpaceBuilder::new(new_depth)),
-        MapKind::Graveyard => Box::new(GraveyardBuilder::new()),
+        MapKind::Graveyard => Box::new(GraveyardBuilder::new(new_depth)),
     };
     result.build_map();
 
@@ -161,17 +161,21 @@ pub trait MapBuilder {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use bevy::state::app::StatesPlugin;
 
     use super::*;
     use crate::{
         components::{
-            inventory::{Debris, WreckSearchState},
-            ships::Pirate,
+            inventory::{Debris, Inventory, WreckSearchState},
+            map::BlockTile,
+            ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
+        faction_catalog::test_faction_catalog,
         item_catalog::test_item_catalog,
-        ship_chassis,
+        ship_chassis::SHIP_CHASSIS_PATH,
         systems::{
             ambush::{spawn_due_ambush, PendingAmbush},
             time::increment_time,
@@ -180,20 +184,29 @@ mod tests {
 
     fn map_test_app() -> (App, Entity) {
         let mut app = App::new();
-        let chassis = ship_chassis::test_catalog(100);
+        let chassis_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP_CHASSIS_PATH);
+        let chassis = ShipChassisCatalog::load(&chassis_path).unwrap();
         let items = test_item_catalog();
         let tables = SpawnTables::parse(
             r#"(
-                ships: [(id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small")],
+                ships: [
+                    (id: "escort", name: "Escort", glyph: 'e', chassis: "chassis_pirate_small",
+                     faction: "pirates", ai: PursueHostiles),
+                    (id: "satellite", name: "Satellite", glyph: '+', chassis: "chassis_satellite",
+                     faction: "neutral", hidden_stacks: [(item: "item_scrap", quantity: 3)]),
+                ],
                 tables: [
                     (id: "empty_space", attempts: (min: 0, max: 0, offset: 0, per_depth: 0),
                      entries: [(target: Nothing, weight: 1)]),
                     (id: "graveyard_ambush", attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
                      entries: [(target: Ship("escort"), weight: 1)]),
+                    (id: "graveyard", attempts: (min: 2, max: 2, offset: 0, per_depth: 0),
+                     entries: [(target: Ship("satellite"), weight: 1)]),
                 ],
             )"#,
             &chassis,
             &items,
+            &test_faction_catalog(),
         )
         .unwrap();
         app.add_plugins(StatesPlugin)
@@ -294,7 +307,7 @@ mod tests {
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<GameTime>().tick, old_deadline);
-        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+        assert!(world.query::<&Faction>().iter(world).next().is_none());
     }
 
     #[test]
@@ -319,7 +332,21 @@ mod tests {
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<GameTime>().tick, deadline - 1);
-        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+        let satellites: Vec<_> = world
+            .query_filtered::<(&Position, &Faction, &ShipAi, &ShipStats, &Inventory), (With<Ship>, With<BlockTile>)>()
+            .iter(world)
+            .map(|(position, faction, ai, stats, cargo)| {
+                assert_eq!(faction.0, "neutral");
+                assert_eq!(*ai, ShipAi::Passive);
+                assert_eq!(stats.speed, 0);
+                assert!(stats.armor > stats.melee_dmg);
+                let salvage = cargo.surviving_cargo(&mut rand::rng()).unwrap();
+                assert_eq!(salvage.quantity("item_scrap"), 3);
+                position.clone()
+            })
+            .collect();
+        assert_eq!(satellites.len(), 2);
+        assert_ne!(satellites[0], satellites[1]);
 
         world
             .resource_mut::<NextState<AppState>>()
@@ -339,9 +366,13 @@ mod tests {
         assert_eq!(world.resource::<GameTime>().tick, deadline);
         assert!(world.get_entity(ambush).is_err());
         let pirates = world
-            .query_filtered::<(&Position, &DeleteOnNewLevel), With<Pirate>>()
+            .query::<(&Position, &DeleteOnNewLevel, &Faction, &ShipAi)>()
             .iter(world)
-            .map(|(position, _)| position.clone())
+            .filter(|(_, _, faction, _)| faction.0 == "pirates")
+            .map(|(position, _, _, ai)| {
+                assert_eq!(*ai, ShipAi::PursueHostiles);
+                position.clone()
+            })
             .collect::<Vec<_>>();
         assert_eq!(pirates.len(), 2);
         assert_ne!(pirates[0], pirates[1]);
@@ -349,6 +380,7 @@ mod tests {
         let player_position = world.get::<Position>(player).unwrap();
         for pirate in pirates {
             assert_ne!(&pirate, player_position);
+            assert!(!satellites.contains(&pirate));
             assert_eq!(
                 map.tiles[map.xy_idx(pirate.x, pirate.y)],
                 MapTileType::Space
@@ -363,12 +395,12 @@ mod tests {
         app.update();
         let world = app.world_mut();
         assert_eq!(world.resource::<GameTime>().tick, deadline + 1);
-        assert_eq!(world.query::<&Pirate>().iter(world).count(), 2);
+        assert_eq!(world.query::<&Faction>().iter(world).count(), 4);
 
         world.insert_resource(MapOverride(MapKind::EmptySpace));
         enter_next_level(&mut app);
         let world = app.world_mut();
-        assert!(world.query::<&Pirate>().iter(world).next().is_none());
+        assert!(world.query::<&Faction>().iter(world).next().is_none());
         assert!(world.query::<&PendingAmbush>().iter(world).next().is_none());
     }
 }

@@ -596,6 +596,7 @@ mod tests {
     use super::*;
     use crate::{
         components::{common::GameName, rendering::Renderable, ships::ShipStats},
+        faction_catalog::test_faction_catalog,
         item_catalog::{test_item_catalog, REPAIR_KIT_ID},
         ship_chassis::test_catalog,
         spawner::{spawn_debris, spawn_wreck},
@@ -628,6 +629,7 @@ mod tests {
             .insert_resource(map)
             .insert_resource(test_catalog(1000))
             .insert_resource(test_item_catalog())
+            .insert_resource(test_faction_catalog())
             .insert_resource(GameTime { tick: 7 })
             .init_resource::<GameLog>()
             .init_resource::<ButtonInput<KeyCode>>()

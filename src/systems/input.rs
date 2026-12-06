@@ -13,9 +13,10 @@ use crate::{
         combat::WantsToMelee,
         inventory::{Debris, Inventory, WreckSearchState},
         map::Position,
-        ships::{Player, Ship, ShipStats},
+        ships::{Faction, Player, Ship, ShipStats},
         timers::WaitTimer,
     },
+    faction_catalog::FactionCatalog,
     item_catalog::ItemCatalog,
     spawner::{debris_appearance, wreck_appearance},
     AppState,
@@ -52,6 +53,7 @@ pub fn player_input(
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<Map>,
     items: Res<ItemCatalog>,
+    factions: Res<FactionCatalog>,
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
     debris: Query<
@@ -59,14 +61,16 @@ pub fn player_input(
         (With<Debris>, Without<Ship>),
     >,
     // mut key_evr: EventReader<KeyboardInput>, // Used for debugging // input::{keyboard::KeyboardInput, ButtonState},
-    mut set: ParamSet<(
-        //p0: player, p1: other ships
-        Query<(Entity, &mut Position, &mut WaitTimer, &ShipStats), (With<Player>, With<Ship>)>,
-        Query<&mut Position, (Without<Player>, With<Ship>)>,
-    )>,
+    player: Single<
+        (Entity, &mut Position, &mut WaitTimer, &ShipStats, &Faction),
+        (With<Player>, With<Ship>),
+    >,
+    ship_factions: Query<&Faction, (Without<Player>, With<Ship>)>,
 ) {
-    if set.p0().single().unwrap().2.turns > 0 {
-        panic!("Player's WaitTime is not 0, but we are taking a player turn!");
+    let (player, mut player_position, mut wait, stats, player_faction) = player.into_inner();
+    if wait.turns > 0 {
+        error!("Player's WaitTime is not 0, but we are taking a player turn!");
+        // panic!("Player's WaitTime is not 0, but we are taking a player turn!");
     }
 
     let now = time.elapsed_secs_f64();
@@ -88,15 +92,13 @@ pub fn player_input(
             moved = PlayerAction::WaitTurn;
         } else if keys.just_pressed(KeyCode::KeyE) {
             trace!("Trying to enter location!");
-            moved = try_enter_location(&map, &mut log, &game_time, &mut set);
+            moved = try_enter_location(&map, &mut log, &game_time, &player_position);
         } else if keys.just_pressed(KeyCode::KeyI) {
             moved = PlayerAction::OpenInventoryMenu;
         } else if keys.just_pressed(KeyCode::KeyG) {
-            let player_query = set.p0();
-            let (_, player_position, _, _) = player_query.single().unwrap();
             let target = debris
                 .iter()
-                .filter(|(_, position, _, _)| *position == player_position)
+                .filter(|(_, position, _, _)| *position == &*player_position)
                 .min_by_key(|(_, _, stock, search)| match search {
                     Some(WreckSearchState::Unsearched | WreckSearchState::Searching) => 0,
                     Some(WreckSearchState::Searched) if !stock.stacks().is_empty() => 1,
@@ -146,25 +148,23 @@ pub fn player_input(
             // Schedule from this attempt so turns spent waiting cannot queue extra moves.
             next_at: now + delay,
         });
-        moved = try_move_player(dx, dy, &map, commands, &game_time, &mut set);
+        moved = try_move_player(
+            (player_position.x + dx, player_position.y + dy),
+            &map,
+            commands,
+            game_time.tick,
+            (player, &mut player_position, player_faction),
+            &ship_factions,
+            &factions,
+        );
     }
 
     match moved {
         PlayerAction::NoAction => {}
-        PlayerAction::Moved => {
-            set.p0().single_mut().unwrap().2.as_mut().turns +=
-                set.p0().single_mut().unwrap().3.speed;
-        }
-        PlayerAction::MeleeAttack => {
-            set.p0().single_mut().unwrap().2.as_mut().turns +=
-                set.p0().single_mut().unwrap().3.melee_speed;
-        }
-        PlayerAction::WaitTurn => {
-            set.p0().single_mut().unwrap().2.as_mut().turns += 1;
-        }
-        PlayerAction::SearchWreck => {
-            set.p0().single_mut().unwrap().2.as_mut().turns += WRECK_SEARCH_TICKS;
-        }
+        PlayerAction::Moved => wait.turns += stats.speed,
+        PlayerAction::MeleeAttack => wait.turns += stats.melee_speed,
+        PlayerAction::WaitTurn => wait.turns += 1,
+        PlayerAction::SearchWreck => wait.turns += WRECK_SEARCH_TICKS,
         PlayerAction::EnterWormhole => {}
         PlayerAction::OpenInventoryMenu => {}
     }
@@ -239,78 +239,41 @@ fn movement_input(
     .find(|&(key, _)| active(key))
 }
 
-/// Moves into an open tile, queues a melee attack against a ship, or rejects the move.
+/// Moves into an open tile, queues a melee attack against a hostile ship, or rejects the move.
 fn try_move_player(
-    delta_x: i32,
-    delta_y: i32,
+    (x, y): (i32, i32),
     map: &Map,
     mut commands: Commands,
-    game_time: &Res<GameTime>, // Game time in turns
-    p_set: &mut ParamSet<(
-        Query<(Entity, &mut Position, &mut WaitTimer, &ShipStats), (With<Player>, With<Ship>)>,
-        Query<&mut Position, (Without<Player>, With<Ship>)>,
-    )>,
+    tick: u64,
+    (player, position, faction): (Entity, &mut Position, &Faction),
+    ship_factions: &Query<&Faction, (Without<Player>, With<Ship>)>,
+    factions: &FactionCatalog,
 ) -> PlayerAction {
-    trace!("Trying to move player");
-
-    // Check if player tries to go out of bounds
-    if p_set.p0().single().unwrap().1.x + delta_x < 0
-        || p_set.p0().single().unwrap().1.x + delta_x > map.width as i32 - 1
-        || p_set.p0().single().unwrap().1.y + delta_y < 0
-        || p_set.p0().single().unwrap().1.y + delta_y > map.height as i32 - 1
-    {
+    if !(0..map.width as i32).contains(&x) || !(0..map.height as i32).contains(&y) {
         return PlayerAction::NoAction;
     }
 
-    let destination_idx = map.xy_idx(
-        p_set.p0().single_mut().unwrap().1.as_ref().x + delta_x,
-        p_set.p0().single_mut().unwrap().1.as_ref().y + delta_y,
-    );
-
-    // Check if player is trying to attack a neighboring tile
-    for potential_target in map.tile_content[destination_idx].iter() {
-        if let Ok(ship_stats) = p_set.p1().get_mut(*potential_target) {
-            trace!(
-                "Player attack has found a target. Entity {} has stats {:?}",
-                potential_target.index(),
-                ship_stats
+    let destination_idx = map.xy_idx(x, y);
+    for &target in &map.tile_content[destination_idx] {
+        let Ok(target_faction) = ship_factions.get(target) else {
+            continue;
+        };
+        if factions.is_hostile(&faction.0, &target_faction.0) {
+            commands.entity(player).insert(WantsToMelee { target });
+            info!(
+                "Player wants to melee entity {} on turn {tick}",
+                target.index()
             );
-            if let Ok((player_entity, _, _, _)) = p_set.p0().single() {
-                commands.entity(player_entity).insert(WantsToMelee {
-                    target: *potential_target,
-                });
-                info!(
-                    "Player wants to melee entity {} on turn {}",
-                    potential_target.index(),
-                    game_time.tick
-                );
-            } else {
-                panic!(
-                    "Player tried to target entity {} but it failed!",
-                    potential_target.index()
-                );
-            }
-            // Attack is considered to be a
             return PlayerAction::MeleeAttack;
-        } else {
-            // The target is not a ship, there are different interactions for this
-            // panic!(
-            //     "Trying to target an entity {} that is not in the destination tile",
-            //     potential_target.index()
-            // );
         }
     }
 
-    // Check if destination is blocked
-    if !map.blocked_tiles[destination_idx] {
-        p_set.p0().single_mut().unwrap().1.x += delta_x;
-        p_set.p0().single_mut().unwrap().1.y += delta_y;
-
-        return PlayerAction::Moved;
-    } else {
+    if map.blocked_tiles[destination_idx] {
         trace!("Player bumped into a blocked tile");
         return PlayerAction::NoAction;
     }
+    *position = Position { x, y };
+    PlayerAction::Moved
 }
 
 /// Function which checks if player is trying to enter a valid location, returns what kind of location
@@ -318,15 +281,9 @@ fn try_enter_location(
     map: &Map,
     log: &mut GameLog,
     game_time: &Res<GameTime>,
-    p_set: &mut ParamSet<(
-        Query<(Entity, &mut Position, &mut WaitTimer, &ShipStats), (With<Player>, With<Ship>)>,
-        Query<&mut Position, (Without<Player>, With<Ship>)>,
-    )>,
+    position: &Position,
 ) -> PlayerAction {
-    let destination_idx = map.xy_idx(
-        p_set.p0().single_mut().unwrap().1.as_ref().x,
-        p_set.p0().single_mut().unwrap().1.as_ref().y,
-    );
+    let destination_idx = map.xy_idx(position.x, position.y);
 
     // Check what kind of location we are trying to enter, return based on action.
     // Add game log entry to confirm something happened
@@ -347,4 +304,61 @@ fn try_enter_location(
 
     log.new_log("You cannot enter here".to_string(), game_time.tick);
     return PlayerAction::NoAction;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        components::map::BlockTile,
+        faction_catalog::test_faction_catalog,
+        item_catalog::test_item_catalog,
+        ship_chassis::test_catalog,
+        systems::{map_indexing::map_indexing, player::init_player},
+    };
+
+    #[test]
+    fn bumps_attack_hostile_ships_but_neutral_blockers_cost_no_turn() {
+        for (faction, hostile) in [("neutral", false), ("pirates", true)] {
+            let mut app = App::new();
+            let mut map = Map::new(2, 1);
+            map.tiles.fill(MapTileType::Space);
+            let mut keys = ButtonInput::default();
+            keys.press(KeyCode::ArrowRight);
+            app.insert_resource(map)
+                .insert_resource(keys)
+                .insert_resource(GameTime { tick: 0 })
+                .insert_resource(test_catalog(1000))
+                .insert_resource(test_item_catalog())
+                .insert_resource(test_faction_catalog())
+                .init_resource::<Time>()
+                .init_resource::<GameLog>()
+                .init_resource::<NextState<AppState>>()
+                .add_systems(Startup, init_player)
+                .add_systems(Update, (map_indexing, player_input).chain());
+
+            let target = app
+                .world_mut()
+                .spawn((
+                    Position { x: 1, y: 0 },
+                    Ship,
+                    BlockTile {},
+                    Faction(faction.to_owned()),
+                ))
+                .id();
+            app.update();
+
+            let world = app.world_mut();
+            let (position, wait, attack) = world
+                .query_filtered::<(&Position, &WaitTimer, Option<&WantsToMelee>), With<Player>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(*position, Position { x: 0, y: 0 });
+            assert_eq!(
+                attack.map(|attack| attack.target),
+                hostile.then_some(target)
+            );
+            assert_eq!(wait.turns > 0, hostile);
+        }
+    }
 }
