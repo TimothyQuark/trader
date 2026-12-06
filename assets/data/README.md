@@ -6,7 +6,9 @@ TODO
 
 ## Catalog data
 
-The game loads all four catalogs from TOML. Run `cargo test --locked shipped_` to validate the shipped data and its references. The Python probability helper still reads [`spawn_tables.ron`](spawn_tables.ron).
+The game loads all catalogs from TOML. Run `cargo test --locked shipped_` to validate the shipped data and its references.
+
+To inspect spawn odds from the same data the game uses, run `python3 scripts/spawn_probabilities.py empty_space 5` from the repository root. The helper requires Python 3.11 or newer and SciPy.
 
 [`factions.toml`](factions.toml) defines faction IDs and directional relationships. [`ship_chassis.toml`](ship_chassis.toml) defines reusable chassis. [`spawn_tables.toml`](spawn_tables.toml) defines the ships that use them and the tables that spawn those ships. [`items.toml`](items.toml) defines the item catalog.
 
