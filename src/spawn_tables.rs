@@ -357,13 +357,18 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         for depth in [1, 10] {
             assert_eq!(graveyard.attempt_count(depth, &mut rng), 2);
-            assert_eq!(graveyard.distribution(depth).weight(0), Some(1));
-            assert_eq!(graveyard.distribution(depth).weight(1), Some(1));
+            let distribution = graveyard.distribution(depth);
+            assert_eq!(distribution.weight(0), Some(9));
+            assert_eq!(distribution.weight(1), Some(1));
+            assert_eq!(distribution.weight(2), Some(10));
         }
-        let [satellite, empty] = graveyard.entries.as_slice() else {
-            panic!("expected exactly two graveyard spawn outcomes");
+        let [satellite, station, empty] = graveyard.entries.as_slice() else {
+            panic!("expected exactly three graveyard spawn outcomes");
         };
         assert!(matches!(&satellite.target, SpawnTarget::Ship(id) if id == "satellite"));
+        assert!(
+            matches!(&station.target, SpawnTarget::Ship(id) if id == "broken_research_station")
+        );
         assert!(matches!(empty.target, SpawnTarget::Nothing));
         assert!(tables.table(GRAVEYARD_AMBUSH_TABLE).entries.iter().all(|entry| {
             matches!(&entry.target, SpawnTarget::Ship(id) if tables.ship(id).faction.0 == "pirates")
