@@ -3,8 +3,7 @@
 use bevy::prelude::*;
 
 /// Default font file path - change this to switch fonts
-/// Options: "square.ttf" or "Ac437_IBM_VGA_8x16.ttf"
-pub const FONT_PATH: &str = "Ac437_IBM_BIOS.ttf";
+pub const FONT_PATH: &str = "fonts/Ac437_IBM_BIOS.ttf";
 pub const FONT_SIZE: f32 = 14.0;
 
 // pub struct DefaultFont(pub Handle<Font>);

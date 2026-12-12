@@ -38,7 +38,6 @@ impl GameLog {
     /// Appends a player-facing message tagged with the current game tick.
     pub fn new_log(&mut self, entry: String, time: u64) {
         // Format turn number with 5 digits, padding with spaces on the left
-        // TODO: Pretty useless because square.ttf is not uniformly sized...
         let s = format!("Turn {:>5}:  {entry}", time);
         self.entries.push(s);
     }
@@ -218,7 +217,7 @@ pub fn init_terminal(
 
     // Load the default tile sheet
     // Load sprite sheet into a texture atlas
-    let texture_handle = assets.load("cp437_20x20_transparent.png");
+    let texture_handle = assets.load("fonts/Bm437_Verite_8x8.png");
     let texture_atlas_layout =
         TextureAtlasLayout::from_grid(UVec2::new(20, 20), 16, 16, None, None);
     let texture_atlas_layout_handle = texture_atlas_layouts.add(texture_atlas_layout);

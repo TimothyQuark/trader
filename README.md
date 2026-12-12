@@ -79,3 +79,7 @@ Each launch writes a `trader-*.log` and an `engine-*.log` with the same run ID. 
 | Linux | `$XDG_DATA_HOME/spacetrader/logs` when set to an absolute path; otherwise `~/.local/share/spacetrader/logs` |
 
 If you're reporting an issue, include both files from the affected launch. Trader logs at `INFO` and the engine at `WARN` by default. To get more detail, set the `RUST_LOG` environment variable before launching, for example to `trader=debug` or `trader=debug,bevy_render=debug`.
+
+## License
+
+Trader’s original code is [MIT-licensed](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for the font and bitmap atlas licenses and upstream code credits.
