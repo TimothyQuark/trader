@@ -1,6 +1,6 @@
 //! Highlights the map tile under the cursor and lets clicks cycle through its occupants and terrain.
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::{color::palettes::css, prelude::*, sprite::Anchor, text::TextLayoutInfo};
 
 use super::{
     map::{Map, MapTileType},
@@ -17,6 +17,13 @@ use crate::{
     utilities::convert_cursor_to_world_coords,
     AppState,
 };
+
+const TOOLTIP_PADDING: f32 = 4.0;
+const TOOLTIP_BACKGROUND_LAYER: f32 = TEXT_LAYER + 1.0;
+const TOOLTIP_TEXT_LAYER: f32 = TOOLTIP_BACKGROUND_LAYER + 1.0;
+
+#[derive(Component)]
+pub(crate) struct TooltipBackground;
 
 /// Map Tooltip should only run if AppState is not in another game menu
 pub fn run_map_tooltip(state: Res<State<AppState>>) -> bool {
@@ -225,7 +232,7 @@ fn show_tiletype(
     spawn_tooltip(commands, assets, text, world_coords);
 }
 
-/// Draws a tooltip with the default text style, offset beside the cursor.
+/// Draws a tooltip with a filled background box, offset beside the cursor.
 fn spawn_tooltip(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -239,9 +246,44 @@ fn spawn_tooltip(
         Text2d::new(text),
         default_textstyle(assets),
         TextColor(Color::WHITE),
-        Transform::from_xyz(x, y, TEXT_LAYER),
-        bevy::sprite::Anchor::CENTER_LEFT,
+        Transform::from_xyz(x, y, TOOLTIP_TEXT_LAYER),
+        Anchor::CENTER_LEFT,
         MouseTooltip,
         Name::new("MouseTooltip"),
+        children![(
+            TooltipBackground,
+            Sprite::from_color(Color::BLACK, Vec2::ONE),
+            Anchor::CENTER_LEFT,
+            Transform::from_xyz(
+                -TOOLTIP_PADDING,
+                0.0,
+                TOOLTIP_BACKGROUND_LAYER - TOOLTIP_TEXT_LAYER,
+            )
+            .with_scale(Vec3::Z),
+        )],
     ));
+}
+
+/// Fits the background box to the measured text, including multiline tooltips.
+pub(crate) fn fit_tooltip_background(
+    tooltips: Query<(&TextLayoutInfo, &GlobalTransform), With<MouseTooltip>>,
+    mut backgrounds: Query<
+        (&ChildOf, &Transform, &mut GlobalTransform),
+        (With<TooltipBackground>, Without<MouseTooltip>),
+    >,
+) {
+    trace!("---------- Fit Tooltip Background running ----------");
+
+    for (parent, transform, mut background_world_transform) in &mut backgrounds {
+        let Ok((layout, tooltip_world_transform)) = tooltips.get(parent.parent()) else {
+            continue;
+        };
+        if !layout.glyphs.is_empty() {
+            let text_size = layout.size / layout.scale_factor;
+            let box_size = text_size + Vec2::splat(2.0 * TOOLTIP_PADDING);
+            // Text layout runs after transform propagation, so size the quad in world space.
+            *background_world_transform =
+                tooltip_world_transform.mul_transform(transform.with_scale(box_size.extend(1.0)));
+        }
+    }
 }

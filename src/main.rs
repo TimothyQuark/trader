@@ -32,7 +32,7 @@ use crate::{
         ambush::spawn_due_ambush,
         camera::init_camera,
         damage_system::{damage_system, delete_the_dead},
-        hover_tooltip::{map_tooltip, run_map_tooltip},
+        hover_tooltip::{fit_tooltip_background, map_tooltip, run_map_tooltip},
         // debugging::debug_states,
         input::{complete_wreck_search, player_input},
         inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
@@ -180,6 +180,12 @@ fn main() -> AppExit {
         .add_systems(Update, (render_terminal, update_sidebars, map_indexing))
         // Map tooltip system with run condition
         .add_systems(Update, map_tooltip.run_if(run_map_tooltip))
+        .add_systems(
+            PostUpdate,
+            fit_tooltip_background
+                .after(bevy::sprite::update_text2d_layout)
+                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        )
         // Inventory overlay
         .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
         .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
