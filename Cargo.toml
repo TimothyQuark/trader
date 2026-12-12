@@ -10,10 +10,13 @@ repository = "https://github.com/TimothyQuark/trader"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+dev = ["bevy/dev"]
+
 [dependencies]
 pathfinding = "4.14.0"
 rand =  {version = "0.10.3", features = ["std_rng"]}
-bevy = { version = "0.20.1", default-features = true , features = ["dev"]}
+bevy = "0.20.1"
 directories = "6.0"
 ron = "0.12"
 serde = { version = "1.0", features = ["derive"] }
