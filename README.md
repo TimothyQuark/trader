@@ -8,9 +8,7 @@ This game is currently a work in progress. There is no explicit objective, and f
 
 ## Installation
 
-Currently, the game is compiled for the latest versions of MacOS, Windows, and Ubuntu using Github Actions. The game is tested with Windows and Ubuntu, so these are the only platforms I can make explicit promises for.
-
-To play the game, head to the [releases](https://github.com/TimothyQuark/trader/releases) page, and download the relevant executable for your platform. You will also need to download and unzip the assets folder next to the executable, as it contains important files to play the game.
+Download the archive for your platform from [GitHub Releases](https://github.com/TimothyQuark/trader/releases). Builds are available for Windows, Ubuntu 24.04, Debian 13, and Fedora 44, all on x86-64. Extract the archive and run `trader.exe` on Windows or `./trader` on Linux. Keep the included `assets/` directory next to the executable.
 
 ## Controls
 
