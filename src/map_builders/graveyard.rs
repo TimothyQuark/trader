@@ -8,11 +8,13 @@ use rand::{rngs::StdRng, seq::IteratorRandom, RngExt, SeedableRng};
 
 use super::{common::apply_room_to_map, MapBuilder};
 use crate::{
+    catalog::{
+        item_catalog::{ItemCatalog, REPAIR_KIT_ID},
+        ship_chassis::ShipChassisCatalog,
+        spawn::{SpawnCatalog, GRAVEYARD_TABLE},
+    },
     components::{inventory::Inventory, map::Position},
     geometry::Rect,
-    item_catalog::{ItemCatalog, REPAIR_KIT_ID},
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::{SpawnTables, GRAVEYARD_TABLE},
     spawner::{spawn_region, spawn_wreck},
     systems::map::{Map, MapTileType},
 };
@@ -273,7 +275,7 @@ impl MapBuilder for GraveyardBuilder {
         commands: &mut Commands,
         items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
-        spawn_tables: &SpawnTables,
+        spawn_tables: &SpawnCatalog,
     ) {
         let mut rng = rand::rng();
         for &index in &self.wreck_sites {

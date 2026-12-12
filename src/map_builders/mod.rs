@@ -10,11 +10,9 @@ use rand::RngExt;
 
 use self::{empty_space::EmptySpaceBuilder, graveyard::GraveyardBuilder};
 use crate::{
+    catalog::{item_catalog::ItemCatalog, ship_chassis::ShipChassisCatalog, spawn::SpawnCatalog},
     components::{common::DeleteOnNewLevel, map::Position, ships::Player},
-    item_catalog::ItemCatalog,
     resources::RunProgress,
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::SpawnTables,
     systems::{
         ambush::schedule_graveyard_ambush,
         map::{Map, MapTileType},
@@ -73,7 +71,7 @@ pub fn build_new_map(
     mut game_log: ResMut<GameLog>,
     items: Res<ItemCatalog>,
     chassis: Res<ShipChassisCatalog>,
-    spawn_tables: Res<SpawnTables>,
+    spawn_tables: Res<SpawnCatalog>,
     map_override: Option<Res<MapOverride>>,
 ) {
     // First, delete all entities that do not carry over to new levels
@@ -149,7 +147,7 @@ pub trait MapBuilder {
         commands: &mut Commands,
         items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
-        spawn_tables: &SpawnTables,
+        spawn_tables: &SpawnCatalog,
     );
     fn get_map(&self) -> Map;
     fn get_starting_position(&self) -> Position;
@@ -165,15 +163,16 @@ mod tests {
 
     use super::*;
     use crate::{
+        catalog::{
+            faction_catalog::test_faction_catalog, item_catalog::test_item_catalog,
+            ship_chassis::SHIP_CHASSIS_PATH,
+        },
         components::{
             inventory::{Debris, Inventory, WreckSearchState},
             map::BlockTile,
             ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
-        faction_catalog::test_faction_catalog,
-        item_catalog::test_item_catalog,
-        ship_chassis::SHIP_CHASSIS_PATH,
         systems::{
             ambush::{spawn_due_ambush, PendingAmbush},
             time::increment_time,
@@ -185,7 +184,7 @@ mod tests {
         let chassis_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP_CHASSIS_PATH);
         let chassis = ShipChassisCatalog::load(&chassis_path).unwrap();
         let items = test_item_catalog();
-        let tables = SpawnTables::parse(
+        let tables = SpawnCatalog::parse(
             r#"
                 [[ships]]
                 id = "escort"
@@ -202,7 +201,8 @@ mod tests {
                 chassis = "chassis_satellite"
                 faction = "neutral"
                 hidden_stacks = [{ item = "item_scrap", quantity = 3 }]
-
+            "#,
+            r#"
                 [[tables]]
                 id = "empty_space"
                 attempts = { min = 0, max = 0, offset = 0, per_depth = 0 }

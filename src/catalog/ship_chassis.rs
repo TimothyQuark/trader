@@ -8,12 +8,10 @@ use std::{
 use bevy::prelude::Resource;
 use serde::Deserialize;
 
-use crate::{
-    catalog_file,
-    components::{
-        inventory::Inventory,
-        ships::{ShipChassis, ShipStats},
-    },
+use super::catalog_file::{Catalog, Validation};
+use crate::components::{
+    inventory::Inventory,
+    ships::{ShipChassis, ShipStats},
 };
 
 pub const SHIP_CHASSIS_PATH: &str = "assets/data/ship_chassis.toml";
@@ -22,7 +20,7 @@ pub const INITIAL_PLAYER_CHASSIS: &str = "chassis_init_player";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ChassisFile {
+pub(crate) struct ChassisFile {
     chassis: Vec<ChassisDefinition>,
 }
 
@@ -85,7 +83,7 @@ pub struct ShipChassisCatalog(HashMap<String, ChassisDefinition>);
 impl ShipChassisCatalog {
     /// Reads and validates a catalog without starting a Bevy app.
     pub fn load(path: &Path) -> Result<Self, String> {
-        catalog_file::load(path, Self::parse)
+        <Self as Catalog>::load(path, ())
     }
 
     pub fn get(&self, id: &str) -> Option<&ChassisDefinition> {
@@ -93,11 +91,19 @@ impl ShipChassisCatalog {
     }
 
     /// Decodes chassis data and checks IDs, stat ranges, and the required player chassis.
+    #[cfg(test)]
     fn parse(contents: &str) -> Result<Self, String> {
-        let file: ChassisFile = catalog_file::parse(contents)?;
+        <Self as Catalog>::parse(contents, ())
+    }
+}
 
+impl Catalog for ShipChassisCatalog {
+    type File = ChassisFile;
+    type Context<'a> = ();
+
+    fn from_file(file: Self::File, _: ()) -> Result<Self, String> {
         let mut chassis = HashMap::with_capacity(file.chassis.len());
-        let mut problems = Vec::new();
+        let mut problems = Validation::default();
 
         for (index, definition) in file.chassis.into_iter().enumerate() {
             let id = &definition.id;
@@ -135,14 +141,7 @@ impl ShipChassisCatalog {
             ));
         }
 
-        if problems.is_empty() {
-            Ok(Self(chassis))
-        } else {
-            Err(format!(
-                "chassis validation failed:\n- {}",
-                problems.join("\n- ")
-            ))
-        }
+        problems.finish("chassis", Self(chassis))
     }
 }
 

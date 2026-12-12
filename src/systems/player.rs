@@ -3,6 +3,11 @@
 use bevy::prelude::*;
 
 use crate::{
+    catalog::{
+        faction_catalog::PLAYER_FACTION_ID,
+        item_catalog::REPAIR_KIT_ID,
+        ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
+    },
     components::{
         common::GameName,
         map::Position,
@@ -10,9 +15,6 @@ use crate::{
         ships::{Faction, Player, Ship},
         timers::{HealthTimer, WaitTimer},
     },
-    faction_catalog::PLAYER_FACTION_ID,
-    item_catalog::REPAIR_KIT_ID,
-    ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
 };
 
 /// Spawn the player entity
@@ -60,12 +62,11 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
 mod tests {
     use super::*;
     use crate::{
+        catalog::{item_catalog::test_item_catalog, ship_chassis::test_catalog},
         components::{
             inventory::Inventory,
             ships::{ShipChassis, ShipStats},
         },
-        item_catalog::test_item_catalog,
-        ship_chassis::test_catalog,
     };
 
     #[test]

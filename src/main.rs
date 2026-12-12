@@ -22,12 +22,14 @@ use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPl
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::{
-    faction_catalog::{FactionCatalog, FACTIONS_PATH},
-    item_catalog::{ItemCatalog, ITEMS_PATH},
+    catalog::{
+        faction_catalog::{FactionCatalog, FACTIONS_PATH},
+        item_catalog::{ItemCatalog, ITEMS_PATH},
+        ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
+        spawn::{SpawnCatalog, SpawnContext, SPAWN_SHIPS_PATH, SPAWN_TABLES_PATH},
+    },
     map_builders::{build_new_map, configure_map_override},
     resources::RunProgress,
-    ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
-    spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
     systems::{
         ambush::spawn_due_ambush,
         camera::init_camera,
@@ -48,13 +50,9 @@ use crate::{
     },
 };
 
-mod catalog_file;
-pub mod faction_catalog;
+pub mod catalog;
 mod geometry;
-pub mod item_catalog;
 mod logging;
-pub mod ship_chassis;
-mod spawn_tables;
 mod spawner;
 mod text;
 mod utilities;
@@ -123,15 +121,18 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let spawn_tables = match SpawnTables::load(
+    let spawn_catalog = match SpawnCatalog::load(
+        &asset_base.join(SPAWN_SHIPS_PATH),
         &asset_base.join(SPAWN_TABLES_PATH),
-        &chassis,
-        &items,
-        &factions,
+        SpawnContext {
+            chassis: &chassis,
+            items: &items,
+            factions: &factions,
+        },
     ) {
-        Ok(spawn_tables) => spawn_tables,
+        Ok(catalog) => catalog,
         Err(error) => {
-            error!("Could not load spawn tables: {error}");
+            error!("Could not load spawn catalog: {error}");
             return AppExit::error();
         }
     };
@@ -144,7 +145,7 @@ fn main() -> AppExit {
     app.insert_resource(items)
         .insert_resource(chassis)
         .insert_resource(factions)
-        .insert_resource(spawn_tables)
+        .insert_resource(spawn_catalog)
         .add_plugins(
             DefaultPlugins
                 .build()

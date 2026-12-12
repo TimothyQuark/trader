@@ -9,6 +9,7 @@ use super::{
     time::GameTime,
 };
 use crate::{
+    catalog::{faction_catalog::FactionCatalog, item_catalog::ItemCatalog},
     components::{
         combat::WantsToMelee,
         inventory::{Debris, Inventory, WreckSearchState},
@@ -16,8 +17,6 @@ use crate::{
         ships::{Faction, Player, Ship, ShipStats},
         timers::WaitTimer,
     },
-    faction_catalog::FactionCatalog,
-    item_catalog::ItemCatalog,
     spawner::{debris_appearance, wreck_appearance},
     AppState,
 };
@@ -312,10 +311,11 @@ fn try_enter_location(
 mod tests {
     use super::*;
     use crate::{
+        catalog::{
+            faction_catalog::test_faction_catalog, item_catalog::test_item_catalog,
+            ship_chassis::test_catalog,
+        },
         components::map::BlockTile,
-        faction_catalog::test_faction_catalog,
-        item_catalog::test_item_catalog,
-        ship_chassis::test_catalog,
         systems::{map_indexing::map_indexing, player::init_player},
     };
 

@@ -1,0 +1,112 @@
+# Generic enemy
+[[ships]]
+id = "pirate_small"
+name = "Small Pirate"
+glyph = "p"
+fg = "#FF0000"
+chassis = "chassis_pirate_small"
+faction = "pirates"
+ai = "PursueHostiles"
+cargo_rolls = [
+    { item = "item_spices", chance = 0.40, min_quantity = 1, max_quantity = 3 },
+    { item = "item_plastics", chance = 0.25, min_quantity = 1, max_quantity = 2 },
+]
+
+# Bigger generic enemy
+[[ships]]
+id = "pirate_big"
+name = "Big Pirate"
+glyph = "P"
+fg = "#FF0000"
+chassis = "chassis_pirate_big"
+faction = "pirates"
+ai = "PursueHostiles"
+visible_stacks = []
+hidden_stacks = [{ item = "item_repair_kit", quantity = 1 }]
+cargo_rolls = []
+
+# Looks like a Big Pirate but drops better loot
+[[ships]]
+id = "pirate_rare"
+name = "Big Pirate"
+glyph = "P"
+fg = "#FF0000"
+chassis = "chassis_pirate_big"
+faction = "pirates"
+ai = "PursueHostiles"
+visible_stacks = []
+hidden_stacks = [{ item = "item_repair_kit", quantity = 2 }]
+cargo_rolls = [
+    { item = "item_spices", chance = 0.40, min_quantity = 2, max_quantity = 5 },
+    { item = "item_plastics", chance = 0.25, min_quantity = 2, max_quantity = 5 },
+]
+
+# Very fast but does not hit hard
+[[ships]]
+id = "pirate_interceptor"
+name = "Interceptor"
+glyph = "I"
+fg = "#FF0000"
+chassis = "chassis_pirate_interceptor"
+faction = "pirates"
+ai = "PursueHostiles"
+visible_stacks = []
+hidden_stacks = [{ item = "item_repair_kit", quantity = 2 }]
+cargo_rolls = [
+    { item = "item_spices", chance = 0.40, min_quantity = 2, max_quantity = 5 },
+    { item = "item_plastics", chance = 0.25, min_quantity = 2, max_quantity = 5 },
+]
+
+# Moving fortress stolen from the army, practically impossible to kill.
+# Not quite as strong as a real Army Bastion since jerryrigged
+# In future, will have multi tile shield that protects nearby allies
+[[ships]]
+id = "pirate_bastion"
+name = "Stolen Bastion"
+glyph = "B"
+fg = "#691313"
+chassis = "chassis_pirate_bastion"
+faction = "pirates"
+ai = "PursueHostiles"
+visible_stacks = []
+hidden_stacks = [{ item = "item_repair_kit", quantity = 2 }]
+cargo_rolls = [
+    { item = "item_spices", chance = 0.40, min_quantity = 2, max_quantity = 5 },
+    { item = "item_plastics", chance = 0.25, min_quantity = 2, max_quantity = 5 },
+]
+
+# Enemy ship with similar stats to base player. Jack of all trades
+# Also stolen from the military, but same chassis
+[[ships]]
+id = "pirate_corvette"
+name = "Stolen Corvette"
+glyph = "C"
+fg = "#FF0000"
+chassis = "chassis_corvette"
+faction = "pirates"
+ai = "PursueHostiles"
+visible_stacks = []
+hidden_stacks = [{ item = "item_repair_kit", quantity = 2 }]
+cargo_rolls = [
+    { item = "item_spices", chance = 0.40, min_quantity = 2, max_quantity = 5 },
+    { item = "item_plastics", chance = 0.25, min_quantity = 2, max_quantity = 5 },
+]
+
+# Always drops decent loot and sometimes great goodies!
+[[ships]]
+id = "broken_research_station"
+name = "Broken Research Station"
+glyph = "R"
+fg = "#699ed1"
+chassis = "chassis_broken_research_station"
+faction = "neutral"
+hidden_stacks = [{ item = "item_scrap", quantity = 3 }]
+
+[[ships]]
+id = "satellite"
+name = "Satellite"
+glyph = "+"
+fg = "#097ae5"
+chassis = "chassis_satellite"
+faction = "neutral"
+hidden_stacks = [{ item = "item_scrap", quantity = 3 }]

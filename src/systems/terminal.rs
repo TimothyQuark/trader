@@ -7,6 +7,7 @@ use super::{
     time::GameTime,
 };
 use crate::{
+    catalog::item_catalog::ItemCatalog,
     components::{
         common::GameName,
         inventory::Inventory,
@@ -17,7 +18,6 @@ use crate::{
         },
         ships::{Player, ShipStats},
     },
-    item_catalog::ItemCatalog,
     resources::RunProgress,
     text::{char_to_cp437, default_textstyle},
 };
@@ -656,8 +656,10 @@ pub fn update_sidebars(
 mod tests {
     use super::*;
     use crate::{
-        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
-        ship_chassis::test_catalog,
+        catalog::{
+            item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+            ship_chassis::test_catalog,
+        },
         systems::player::init_player,
     };
 

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bevy::{input::keyboard::Key, prelude::*};
 
 use crate::{
+    catalog::item_catalog::{ItemCatalog, ItemId},
     components::{
         inventory::{Debris, Inventory, ItemStack, TransferError, WreckSearchState},
         map::Position,
@@ -12,7 +13,6 @@ use crate::{
         ships::Player,
         timers::WaitTimer,
     },
-    item_catalog::{ItemCatalog, ItemId},
     spawner::{debris_appearance, wreck_appearance},
     text::default_textstyle,
     AppState,
@@ -595,10 +595,12 @@ mod tests {
     use super::super::test_support::{tap, tap_character};
     use super::*;
     use crate::{
+        catalog::{
+            faction_catalog::test_faction_catalog,
+            item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+            ship_chassis::test_catalog,
+        },
         components::{common::GameName, rendering::Renderable, ships::ShipStats},
-        faction_catalog::test_faction_catalog,
-        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
-        ship_chassis::test_catalog,
         spawner::{spawn_debris, spawn_wreck},
         systems::{
             damage_system::{damage_system, delete_the_dead},

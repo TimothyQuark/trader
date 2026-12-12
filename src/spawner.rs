@@ -4,6 +4,10 @@ use bevy::{color::palettes::css, prelude::*};
 use rand::{distr::Distribution, rngs::StdRng, RngExt, SeedableRng};
 
 use crate::{
+    catalog::{
+        ship_chassis::ShipChassisCatalog,
+        spawn::{SpawnCatalog, SpawnShip, SpawnTable, SpawnTarget},
+    },
     components::{
         common::{DeleteOnNewLevel, GameName},
         inventory::{Debris, Inventory, WreckSearchState},
@@ -13,8 +17,6 @@ use crate::{
         timers::WaitTimer,
     },
     geometry::Rect,
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::{SpawnShip, SpawnTable, SpawnTables, SpawnTarget},
     systems::map::{Map, MapTileType},
 };
 
@@ -25,7 +27,7 @@ pub fn spawn_room(
     map: &Map,
     map_depth: i32,
     table_id: &str,
-    spawn_tables: &SpawnTables,
+    spawn_tables: &SpawnCatalog,
     chassis: &ShipChassisCatalog,
 ) {
     let mut possible_targets: Vec<usize> = Vec::new();
@@ -58,7 +60,7 @@ pub(crate) fn spawn_region(
     map: &Map,
     map_depth: i32,
     table: &SpawnTable,
-    spawn_tables: &SpawnTables,
+    spawn_tables: &SpawnCatalog,
     chassis: &ShipChassisCatalog,
 ) {
     info!(map_depth, table = %table.id, "Spawning region");
@@ -85,7 +87,7 @@ fn spawn_encounter(
     map_idx: usize,
     target: &SpawnTarget,
     map: &Map,
-    spawn_tables: &SpawnTables,
+    spawn_tables: &SpawnCatalog,
     chassis: &ShipChassisCatalog,
 ) {
     let (x, y) = map.idx_xy(map_idx);
@@ -246,10 +248,12 @@ pub fn spawn_debris(commands: &mut Commands, x: i32, y: i32, inventory: Inventor
 mod tests {
     use super::*;
     use crate::{
+        catalog::{
+            faction_catalog::test_faction_catalog,
+            item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+            ship_chassis::test_catalog,
+        },
         components::ships::{Faction, ShipAi, ShipChassis, ShipStats},
-        faction_catalog::test_faction_catalog,
-        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
-        ship_chassis::test_catalog,
     };
 
     #[test]
@@ -257,7 +261,7 @@ mod tests {
         let mut app = App::new();
         let chassis = test_catalog(1000);
 
-        let tables = SpawnTables::parse(
+        let tables = SpawnCatalog::parse(
             r##"
                 [[ships]]
                 id = "escort"
@@ -280,7 +284,8 @@ mod tests {
                     { item = "item_coil", chance = 1.0, min_quantity = 4, max_quantity = 4 },
                     { item = "item_plastics", chance = 0.0, min_quantity = 5, max_quantity = 5 },
                 ]
-
+            "##,
+            r#"
                 [[tables]]
                 id = "empty_space"
                 attempts = { min = 1, max = 1, offset = 0, per_depth = 0 }
@@ -300,7 +305,7 @@ mod tests {
                 id = "graveyard"
                 attempts = { min = 0, max = 0, offset = 0, per_depth = 0 }
                 entries = [{ target = { kind = "nothing" }, weight = 1 }]
-            "##,
+            "#,
             &chassis,
             &test_item_catalog(),
             &test_faction_catalog(),
@@ -312,7 +317,7 @@ mod tests {
                 Startup,
                 |mut commands: Commands,
                  chassis: Res<ShipChassisCatalog>,
-                 tables: Res<SpawnTables>| {
+                 tables: Res<SpawnCatalog>| {
                     let mut map = Map::new(6, 3);
                     map.tiles.fill(MapTileType::Space);
                     for (left, table) in [(0, "empty_space"), (3, "second_room")] {

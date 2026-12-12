@@ -10,11 +10,13 @@ use rand::{
 
 use super::{common::apply_room_to_map, MapBuilder};
 use crate::{
+    catalog::{
+        item_catalog::ItemCatalog,
+        ship_chassis::ShipChassisCatalog,
+        spawn::{SpawnCatalog, EMPTY_SPACE_TABLE},
+    },
     components::map::Position,
     geometry::Rect,
-    item_catalog::ItemCatalog,
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::{SpawnTables, EMPTY_SPACE_TABLE},
     spawner::spawn_room,
     systems::map::{Map, MapTileType},
 };
@@ -55,7 +57,7 @@ impl MapBuilder for EmptySpaceBuilder {
         commands: &mut Commands,
         _items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
-        spawn_tables: &SpawnTables,
+        spawn_tables: &SpawnCatalog,
     ) {
         spawn_room(
             commands,

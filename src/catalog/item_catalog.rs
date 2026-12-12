@@ -9,7 +9,8 @@ use std::{
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
-use crate::{catalog_file, text::cp437_index};
+use super::catalog_file::{Catalog, Validation};
+use crate::text::cp437_index;
 
 pub const ITEMS_PATH: &str = "assets/data/items.toml";
 
@@ -41,7 +42,7 @@ impl From<&str> for ItemId {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ItemFile {
+pub(crate) struct ItemFile {
     items: Vec<ItemDefinition>,
 }
 
@@ -82,7 +83,7 @@ pub struct ItemCatalog(HashMap<ItemId, ItemDefinition>);
 impl ItemCatalog {
     /// Reads a TOML item catalog and includes its path in any error.
     pub fn load(path: &Path) -> Result<Self, String> {
-        catalog_file::load(path, Self::parse)
+        <Self as Catalog>::load(path, ())
     }
 
     pub fn get(&self, id: &str) -> Option<&ItemDefinition> {
@@ -96,11 +97,19 @@ impl ItemCatalog {
     }
 
     /// Decodes the catalog and collects definition errors before rejecting it.
+    #[cfg(test)]
     pub(crate) fn parse(contents: &str) -> Result<Self, String> {
-        let file: ItemFile = catalog_file::parse(contents)?;
+        <Self as Catalog>::parse(contents, ())
+    }
+}
 
+impl Catalog for ItemCatalog {
+    type File = ItemFile;
+    type Context<'a> = ();
+
+    fn from_file(file: Self::File, _: ()) -> Result<Self, String> {
         let mut items = HashMap::with_capacity(file.items.len());
-        let mut problems = Vec::new();
+        let mut problems = Validation::default();
         for (index, definition) in file.items.into_iter().enumerate() {
             let id = definition.id.as_str();
             if id.trim().is_empty() {
@@ -135,14 +144,7 @@ impl ItemCatalog {
             problems.push(format!("missing starting loadout item {REPAIR_KIT_ID:?}"));
         }
 
-        if problems.is_empty() {
-            Ok(Self(items))
-        } else {
-            Err(format!(
-                "item validation failed:\n- {}",
-                problems.join("\n- ")
-            ))
-        }
+        problems.finish("item", Self(items))
     }
 }
 

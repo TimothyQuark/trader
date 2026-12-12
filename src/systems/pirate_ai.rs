@@ -5,13 +5,13 @@ use pathfinding::prelude::astar;
 
 use super::map::Map;
 use crate::{
+    catalog::faction_catalog::FactionCatalog,
     components::{
         combat::WantsToMelee,
         map::{BlockTile, Position},
         ships::{Faction, Player, Ship, ShipAi, ShipStats},
         timers::WaitTimer,
     },
-    faction_catalog::FactionCatalog,
     AppState,
 };
 
@@ -151,8 +151,10 @@ fn nearest_reachable_hostile<'a>(
 mod tests {
     use super::*;
     use crate::{
-        faction_catalog::test_faction_catalog,
-        ship_chassis::{test_catalog, INITIAL_PLAYER_CHASSIS},
+        catalog::{
+            faction_catalog::test_faction_catalog,
+            ship_chassis::{test_catalog, INITIAL_PLAYER_CHASSIS},
+        },
         systems::map::MapTileType,
     };
 
