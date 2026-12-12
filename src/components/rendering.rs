@@ -1,3 +1,5 @@
+//! Components that identify terminal layers, sidebar text, and visible map entities.
+
 use bevy::prelude::*;
 
 // Component attached to the 2D camera to make it easily identifiable

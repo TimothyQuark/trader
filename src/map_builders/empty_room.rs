@@ -1,3 +1,5 @@
+// Inactive prototype for a map containing one rectangular room.
+
 // use bevy::prelude::*;
 
 // use super::{common::apply_room_to_map, Map, MapBuilder};

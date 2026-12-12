@@ -1,3 +1,5 @@
+//! Shared entity names and markers for cleanup during level transitions.
+
 use bevy::prelude::Component;
 
 /// Component that reveals short and long name of Entity.\

@@ -1,3 +1,6 @@
+//! Rectangle geometry for laying out map regions.
+
+/// An axis-aligned rectangle on the tile grid.
 #[derive(PartialEq, Copy, Clone)]
 pub struct Rect {
     pub x1: i32,

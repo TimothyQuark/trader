@@ -1,21 +1,38 @@
+//! Spawns the player ship from its configured chassis and starting loadout.
+
 use bevy::prelude::*;
 
-use crate::components::{
-    common::GameName,
-    map::Position,
-    rendering::Renderable,
-    ships::{Player, Ship, ShipStats},
-    timers::{HealthTimer, WaitTimer},
+use crate::{
+    components::{
+        common::GameName,
+        map::Position,
+        rendering::Renderable,
+        ships::{Faction, Player, Ship},
+        timers::{HealthTimer, WaitTimer},
+    },
+    faction_catalog::PLAYER_FACTION_ID,
+    item_catalog::REPAIR_KIT_ID,
+    ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
 };
 
 /// Spawn the player entity
-pub fn init_player(mut commands: Commands) {
-    println!("Player initialized");
+pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
+    warn!("---------- Player initialized ----------");
+    let (chassis, stats, mut cargo) = catalog
+        .get(INITIAL_PLAYER_CHASSIS)
+        .expect("player chassis validated at startup")
+        .spawn_components();
+    cargo.credits = 100;
+
+    // Player always spawns with a Repair Kit at the start
+    cargo.add(REPAIR_KIT_ID, 2);
+
     // Simple way to create an entity and return an id directly inside the function.
-    let _player = commands
+    let player = commands
         .spawn_empty()
         .insert(Player)
         .insert(Ship)
+        .insert(Faction(PLAYER_FACTION_ID.to_owned()))
         .insert(Name::new("Player")) // Used by Bevy, can see name in WorldDebugger
         .insert(GameName {
             name: String::from("Enterprise"),
@@ -24,27 +41,58 @@ pub fn init_player(mut commands: Commands) {
         .insert(WaitTimer { turns: 0 })
         .insert(Renderable {
             glyph: '@',
-            fg: Color::WHITE,
+            // fg: Color::WHITE,
+            fg: Srgba::hex("#5DE2C5")
+                .expect("valid player ship color")
+                .into(),
             bg: None,
             render_order: 0,
         })
         .insert(Position { x: 0, y: 0 })
-        .insert(ShipStats {
-            fuel: 100,
-            speed: 2,
-            storage: 1000,
-            max_health: 10,
-            curr_health: 10,
-            health_regen: 10,
-            armor: 0,
-            max_shields: 5,
-            curr_shields: 5,
-            shield_regen: 1,
-            melee_speed: 2,
-            melee_dmg: 4,
-            ranged_speed: 5,
-            ranged_dmg: 1,
-        })
         .insert(HealthTimer { turns: 0 })
+        .insert((chassis, stats, cargo))
         .id();
+
+    info!("Player ID: {}", player.index());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        components::{
+            inventory::Inventory,
+            ships::{ShipChassis, ShipStats},
+        },
+        item_catalog::test_item_catalog,
+        ship_chassis::test_catalog,
+    };
+
+    #[test]
+    fn fresh_player_uses_configured_chassis_and_starts_with_cargo() {
+        let mut app = App::new();
+        app.insert_resource(test_catalog(175))
+            .add_systems(Startup, init_player);
+        app.update();
+
+        let world = app.world_mut();
+        let (chassis, stats, cargo, faction) = world
+            .query_filtered::<(&ShipChassis, &ShipStats, &Inventory, &Faction), With<Player>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(faction.0, PLAYER_FACTION_ID);
+        assert_eq!(chassis.0, INITIAL_PLAYER_CHASSIS);
+        assert_eq!(stats.fuel, 41);
+        assert_eq!((stats.curr_health, stats.max_health), (14, 14));
+        assert_eq!((stats.curr_shields, stats.max_shields), (6, 6));
+        let [kit] = cargo.stacks() else {
+            panic!("expected one starting stack")
+        };
+        assert_eq!((kit.item.as_str(), kit.quantity), (REPAIR_KIT_ID, 2));
+        assert_eq!(cargo.credits, 100);
+        assert_eq!(
+            (cargo.used_weight(&test_item_catalog()), cargo.capacity),
+            (50, 175)
+        );
+    }
 }

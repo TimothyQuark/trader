@@ -1,3 +1,5 @@
+//! Entity positions, movement blockers, and neighboring-tile queries.
+
 use bevy::prelude::*;
 
 use crate::systems::map::{Map, MapTileType};
@@ -15,23 +17,17 @@ pub struct Position {
 }
 
 impl Position {
-    /// Distance between 2 Positions
-    pub fn distance(&self, other: &Position) -> i32 {
-        // u32 result because astar heuristics wants this instead of i32
-        (self.x.abs_diff(other.x) + self.y.abs_diff(other.y)) as i32
+    /// Distance in steps on an open map with eight-direction movement.
+    pub fn step_distance(&self, other: &Position) -> u32 {
+        self.x.abs_diff(other.x).max(self.y.abs_diff(other.y))
     }
 
-    /// Neighboring Positions, used for pathfinding. Uses blocking map to remove
-    /// neighbors that cannot be moved to
-    /// Returns Vec(Position, move_cost: u32)
-    /// Does not check for out of bounds
-    pub fn successors(&self, map: &Map) -> Vec<(Position, u32)> {
-        // Parent position
+    /// The eight neighboring positions within the map, regardless of occupancy.
+    pub fn adjacent_tiles(&self, map: &Map) -> impl Iterator<Item = Position> {
         let &Position { x, y } = self;
+        let (width, height) = (map.width as i32, map.height as i32);
 
-        // Filter the tiles that do not block
-        // Note that moving diagonally has the same movement cost as moving in cardinal directions.
-        let list = vec![
+        [
             Position { x: x - 1, y: y + 1 },
             Position { x: x, y: y + 1 },
             Position { x: x + 1, y: y + 1 },
@@ -39,14 +35,10 @@ impl Position {
             Position { x: x + 1, y: y },
             Position { x: x - 1, y: y - 1 },
             Position { x: x, y: y - 1 },
-            Position { x: x + 1, y: y + 1 },
+            Position { x: x + 1, y: y - 1 },
         ]
         .into_iter()
-        .filter(|p| !map.blocked_tiles[map.xy_idx(p.x, p.y)])
-        .map(|p| (p, 1))
-        .collect();
-
-        list
+        .filter(move |p| (0..width).contains(&p.x) && (0..height).contains(&p.y))
     }
 
     /// All neighboring tiles filtered for a specific MapTileType

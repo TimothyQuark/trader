@@ -1,108 +1,307 @@
-use bevy::prelude::*;
+//! Gives ready pursuers a turn to approach or attack a reachable hostile ship.
 
+use bevy::prelude::*;
 use pathfinding::prelude::astar;
 
-use crate::components::{
-    combat::WantsToMelee,
-    map::Position,
-    ships::{Pirate, Player, ShipStats},
-    timers::WaitTimer,
+use super::map::Map;
+use crate::{
+    components::{
+        combat::WantsToMelee,
+        map::{BlockTile, Position},
+        ships::{Faction, Player, Ship, ShipAi, ShipStats},
+        timers::WaitTimer,
+    },
+    faction_catalog::FactionCatalog,
+    AppState,
 };
-use crate::systems::map::Map;
-use crate::AppState;
 
-use super::time::GameTime;
+const MELEE_RANGE: u32 = 1;
 
-/// System responsible for pirate behaviour\
-/// Transitions to next AppState when finished
+/// Picks a reachable hostile for each ready pursuer, then moves or queues melee.
 pub fn pirate_ai(
     mut commands: Commands,
-    mut map: ResMut<Map>,
+    map: Res<Map>,
+    factions: Res<FactionCatalog>,
     mut next_state: ResMut<NextState<AppState>>,
-    _time: Res<GameTime>,
-    mut p: ParamSet<(
-        Query<(Entity, &mut Position, &mut WaitTimer, &ShipStats), With<Pirate>>,
-        Query<(Entity, &Position), With<Player>>,
-    )>,
+    mut ships: Query<(Entity, &mut Position, &ShipStats, &Faction, Has<Player>), With<Ship>>,
+    mut pursuers: Query<(Entity, &mut WaitTimer, &ShipAi), Without<Player>>,
+    other_blockers: Query<&Position, (With<BlockTile>, Without<Ship>)>,
 ) {
-    // println!("Pirate AI running");
+    let mut ready: Vec<_> = pursuers
+        .iter()
+        .filter(|(_, wait, ai)| wait.turns == 0 && **ai == ShipAi::PursueHostiles)
+        .map(|(entity, _, _)| entity)
+        .collect();
+    ready.sort_unstable_by_key(|entity| entity.index());
 
-    // Keep the borrow checker happy, does not play well with QuerySets
-    let goal: Position;
-    let player_entity: Entity;
+    // Use current entity positions, including ships without BlockTile. As each ship moves,
+    // later pursuers will see the new position and can use the space it vacated.
+    let mut occupied = vec![0; map.tiles.len()];
+    for position in ships
+        .iter()
+        .map(|(_, position, ..)| position)
+        .chain(&other_blockers)
     {
-        goal = p.p1().single().unwrap().1.clone();
-        player_entity = p.p1().single().unwrap().0;
-        // println!("Player at position: x: {}, y: {}", goal.x, goal.y);
+        occupied[map.xy_idx(position.x, position.y)] += 1;
     }
 
-    let mut query = p.p0();
+    for entity in ready {
+        let Ok((_, position, stats, faction, _)) = ships.get(entity) else {
+            continue;
+        };
+        if stats.curr_health <= 0 {
+            continue;
+        }
 
-    // When not debugging, use _mon_ent instead of _ so we remember next time
-    for (mon_ent, mut mon_position, mut wait_time, ship_stats) in query.iter_mut() {
-        // println!(
-        //     "Monster at position: x: {}, y: {}",
-        //     mon_position.x, mon_position.y
-        // );
+        let hostiles =
+            ships
+                .iter()
+                .filter_map(|(target, position, stats, target_faction, is_player)| {
+                    (target != entity
+                        && stats.curr_health > 0
+                        && factions.is_hostile(&faction.0, &target_faction.0))
+                    .then_some((target, position, is_player))
+                });
+        let Some((target, path)) = nearest_reachable_hostile(&map, &occupied, position, hostiles)
+        else {
+            continue;
+        };
 
-        // Monster only acts if its WaitTime is 0
-        if wait_time.turns == 0 {
-            let result = astar(
-                mon_position.as_ref(),
-                |p| p.successors(&map),
-                |p| (p.distance(&goal) / 3) as u32,
-                |p| *p == goal,
-            );
+        let (_, target_position, _, _, _) = ships.get(target).unwrap();
+        trace!(
+            pirate = ?entity,
+            from = ?position,
+            ?target,
+            target_position = ?target_position,
+            next = ?path.get(1),
+            ?path,
+            "Pirate chose a route"
+        );
 
-            // println!(
-            //     "Monster {} takes a action on turn {}",
-            //     mon_ent.index(),
-            //     time.tick
-            // );
-
-            // println!("Path: {:?}", result);
-
-            // Path to player found
-            if let Some((path, _total_cost)) = result {
-                if path.len() > 2 {
-                    let mut idx = map.xy_idx(mon_position.x, mon_position.y);
-
-                    // Old position of monster is no longer blocked
-                    map.blocked_tiles[idx] = false;
-
-                    // Update monster position to first position in path (0th is starting position)
-                    mon_position.x = path[1].x;
-                    mon_position.y = path[1].y;
-
-                    // New position of monster is now blocked
-                    idx = map.xy_idx(mon_position.x, mon_position.y);
-                    map.blocked_tiles[idx] = true;
-
-                    wait_time.turns += ship_stats.speed;
-                } else if path.len() == 2 {
-                    // Monster next to player (path is player_pos and mon_pos, hence len == 2), use melee attack
-                    // println!(
-                    //     "The monster {} attacks the player on turn {}",
-                    //     mon_ent.index(),
-                    //     time.tick
-                    // );
-
-                    commands.entity(mon_ent).insert(WantsToMelee {
-                        target: player_entity,
-                    });
-
-                    wait_time.turns += ship_stats.melee_speed;
-                } else {
-                    panic!(
-                        "Monster {} is on top of player.\n Player at position: x: {}, y: {}\n Monster at position: x: {}, y: {} \n
-                        Path: {:?}",
-                        mon_ent.index(), goal.x, goal.y, mon_position.x, mon_position.y, path
-                    )
-                }
-            }
+        let (_, mut position, stats, _, _) = ships.get_mut(entity).unwrap();
+        let (_, mut wait, _) = pursuers.get_mut(entity).unwrap();
+        if let Some(step) = path.get(1) {
+            occupied[map.xy_idx(position.x, position.y)] -= 1;
+            occupied[map.xy_idx(step.x, step.y)] += 1;
+            *position = step.clone();
+            wait.turns += stats.speed;
+        } else {
+            commands.entity(entity).insert(WantsToMelee { target });
+            wait.turns += stats.melee_speed;
         }
     }
 
-    // Pirate AI is done, so transition to next state, RunCombat
     next_state.set(AppState::RunCombat);
+}
+
+/// Ranks targets by movement cost to melee range, then player status, then entity index.
+fn nearest_reachable_hostile<'a>(
+    map: &Map,
+    occupied: &[usize],
+    start: &Position,
+    hostiles: impl Iterator<Item = (Entity, &'a Position, bool)>,
+) -> Option<(Entity, Vec<Position>)> {
+    let open_neighbors = |position: &Position| {
+        position.adjacent_tiles(map).filter(|tile| {
+            let index = map.xy_idx(tile.x, tile.y);
+            occupied[index] == 0 && !map.tiles[index].blocks_movement()
+        })
+    };
+
+    hostiles
+        .filter_map(|(entity, target, is_player)| {
+            let mut first_steps: Vec<_> = open_neighbors(start).collect();
+            first_steps.sort_unstable_by_key(|step| {
+                let dx = i64::from(step.x) - i64::from(target.x);
+                let dy = i64::from(step.y) - i64::from(target.y);
+                (dx * dx + dy * dy, step.x, step.y)
+            });
+
+            // Charge the first step's rank once. Even the worst rank costs less than
+            // an extra move, so straight-line distance only breaks shortest-path ties.
+            let move_cost = first_steps.len().max(1) as u64;
+            let (path, cost) = astar(
+                start,
+                |position| {
+                    let is_first_step = position == start;
+                    let first_steps = &first_steps;
+                    open_neighbors(position).map(move |tile| {
+                        let rank = if is_first_step {
+                            first_steps.iter().position(|step| *step == tile).unwrap() as u64
+                        } else {
+                            0
+                        };
+                        (tile, move_cost + rank)
+                    })
+                },
+                |position| {
+                    u64::from(position.step_distance(target).saturating_sub(MELEE_RANGE))
+                        * move_cost
+                },
+                |position| position.step_distance(target) == MELEE_RANGE,
+            )?;
+            let moves = cost / move_cost;
+            Some(((moves, !is_player, entity.index()), entity, path))
+        })
+        .min_by_key(|(priority, ..)| *priority)
+        .map(|(_, entity, path)| (entity, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        faction_catalog::test_faction_catalog,
+        ship_chassis::{test_catalog, INITIAL_PLAYER_CHASSIS},
+        systems::map::MapTileType,
+    };
+
+    fn ai_app(map: Map) -> App {
+        // The AI must use live positions and terrain without relying on the tile index.
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(test_faction_catalog())
+            .init_resource::<NextState<AppState>>()
+            .add_systems(Update, pirate_ai);
+        app
+    }
+
+    fn ship(app: &mut App, x: i32, y: i32, faction: &str, ai: ShipAi) -> Entity {
+        let (_, stats, _) = test_catalog(1000)
+            .get(INITIAL_PLAYER_CHASSIS)
+            .unwrap()
+            .spawn_components();
+        app.world_mut()
+            .spawn((
+                Ship,
+                Position { x, y },
+                Faction(faction.to_owned()),
+                ai,
+                stats,
+                WaitTimer { turns: 0 },
+            ))
+            .id()
+    }
+
+    #[test]
+    fn pirate_attacks_a_closer_satellite_and_the_satellite_stays_passive() {
+        let mut map = Map::new(8, 3);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let pirate = ship(&mut app, 2, 1, "pirates", ShipAi::PursueHostiles);
+        let satellite = ship(&mut app, 3, 0, "neutral", ShipAi::Passive);
+        app.world_mut().entity_mut(satellite).insert(BlockTile {});
+        let player = ship(&mut app, 6, 1, "player", ShipAi::Passive);
+        app.world_mut().entity_mut(player).insert(Player);
+
+        app.update();
+
+        let world = app.world();
+        assert_eq!(world.get::<WantsToMelee>(pirate).unwrap().target, satellite);
+        assert_eq!(
+            world.get::<Position>(pirate).unwrap(),
+            &Position { x: 2, y: 1 }
+        );
+        assert_eq!(
+            world.get::<Position>(satellite).unwrap(),
+            &Position { x: 3, y: 0 }
+        );
+        assert_eq!(world.get::<WaitTimer>(satellite).unwrap().turns, 0);
+        assert!(world.get::<WantsToMelee>(satellite).is_none());
+    }
+
+    #[test]
+    fn pirate_closes_instead_of_mirroring_the_players_diagonal_move() {
+        let mut map = Map::new(40, 24);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let pirate = ship(&mut app, 26, 7, "pirates", ShipAi::PursueHostiles);
+        let player = ship(&mut app, 32, 3, "player", ShipAi::Passive);
+        app.world_mut().entity_mut(player).insert(Player);
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Position>(pirate).unwrap(),
+            &Position { x: 27, y: 6 }
+        );
+
+        let world = app.world_mut();
+        *world.get_mut::<Position>(player).unwrap() = Position { x: 33, y: 4 };
+        world.get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+        app.update();
+        assert_eq!(
+            app.world().get::<Position>(pirate).unwrap(),
+            &Position { x: 28, y: 5 }
+        );
+    }
+
+    #[test]
+    fn movement_uses_path_cost_and_skips_unreachable_targets() {
+        for gap in [false, true] {
+            let mut map = Map::new(8, 7);
+            map.tiles.fill(MapTileType::Space);
+            for y in 0..(if gap { 6 } else { 7 }) {
+                let wall = map.xy_idx(4, y);
+                map.tiles[wall] = MapTileType::Wall;
+            }
+            let mut app = ai_app(map);
+            let pirate = ship(&mut app, 3, 1, "pirates", ShipAi::PursueHostiles);
+            let player = ship(&mut app, 0, 1, "player", ShipAi::Passive);
+            app.world_mut().entity_mut(player).insert(Player);
+            ship(&mut app, 5, 1, "neutral", ShipAi::Passive);
+
+            app.update();
+            assert_eq!(app.world().get::<Position>(pirate).unwrap().x, 2);
+            assert!(app.world().get::<WantsToMelee>(pirate).is_none());
+
+            app.world_mut().get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+            app.update();
+            assert_eq!(app.world().get::<Position>(pirate).unwrap().x, 1);
+            assert!(app.world().get::<WantsToMelee>(pirate).is_none());
+
+            app.world_mut().get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+            app.update();
+            assert_eq!(
+                app.world().get::<WantsToMelee>(pirate).unwrap().target,
+                player
+            );
+            assert_eq!(app.world().get::<Position>(pirate).unwrap().x, 1);
+        }
+    }
+
+    #[test]
+    fn ties_prefer_the_player_then_the_same_entity_regardless_of_query_order() {
+        let mut map = Map::new(4, 3);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let pirate = ship(&mut app, 1, 1, "pirates", ShipAi::PursueHostiles);
+        ship(&mut app, 0, 1, "pirates", ShipAi::Passive);
+        let first = ship(&mut app, 1, 0, "neutral", ShipAi::Passive);
+        let second = ship(&mut app, 2, 1, "traders", ShipAi::Passive);
+        let player = ship(&mut app, 1, 2, "player", ShipAi::Passive);
+        app.world_mut().entity_mut(player).insert(Player);
+
+        app.update();
+        assert_eq!(
+            app.world().get::<WantsToMelee>(pirate).unwrap().target,
+            player
+        );
+
+        app.world_mut().despawn(player);
+        for add_blocker in [true, false] {
+            // Change the candidate's archetype without changing its entity ID.
+            if add_blocker {
+                app.world_mut().entity_mut(first).insert(BlockTile {});
+            } else {
+                app.world_mut().entity_mut(second).insert(BlockTile {});
+            }
+            app.world_mut().get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+            app.world_mut().entity_mut(pirate).remove::<WantsToMelee>();
+            app.update();
+            assert_eq!(
+                app.world().get::<WantsToMelee>(pirate).unwrap().target,
+                first
+            );
+        }
+    }
 }
