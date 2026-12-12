@@ -27,6 +27,12 @@
     // Default: ask
     {"action": "shell", "resource": "*", "effect": "ask"},
 
+    // Allow editing of the current working directory
+    {"action": "edit", "resource": "$PWD/*", "effect": "allow"},
+
+    // Deny external directory access by default (at top of the list so it is overridden by explicit allows)
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+
     // Explicit allow
     {"action": "shell", "resource": "git status *", "effect": "allow"},
     {"action": "shell", "resource": "git diff *", "effect": "allow"},
