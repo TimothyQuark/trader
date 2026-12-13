@@ -317,6 +317,7 @@ pub fn init_terminal(
     let y_max: i32 = (terminal.screen_height as i32) / 2;
     let (map_width, map_height) = terminal.map_view_size();
     let map_rows = terminal.bottom_sidebar_height..terminal.bottom_sidebar_height + map_height;
+    let tile_size = Vec2::splat(terminal.tile_size as f32);
 
     let mut idx: usize = 0;
     // Order of these loops matters because it sets idx
@@ -324,48 +325,51 @@ pub fn init_terminal(
         for x in (x_min..x_max).step_by(terminal.tile_size as usize) {
             let (column, row) = terminal.idx_xy(idx as u32);
             let in_map = column < map_width && map_rows.contains(&row);
-            let tile_sprite = |layer, glyph| {
+            let tile_sprite = |layer, sprite| {
                 (
-                    Sprite {
-                        color: Color::NONE,
-                        ..Sprite::from_atlas_image(
-                            texture_handle.clone(),
-                            TextureAtlas {
-                                layout: texture_atlas_layout_handle.clone(),
-                                index: char_to_cp437(glyph),
-                            },
-                        )
-                    },
+                    sprite,
                     Transform::from_xyz(x as f32, y as f32, layer),
                     TerminalTile { idx },
                     Visibility::Hidden,
                 )
             };
+            let glyph_sprite = |glyph| Sprite {
+                color: Color::NONE,
+                ..Sprite::from_atlas_image(
+                    texture_handle.clone(),
+                    TextureAtlas {
+                        layout: texture_atlas_layout_handle.clone(),
+                        index: char_to_cp437(glyph),
+                    },
+                )
+            };
+            // Solid fills must not sample neighboring glyphs when the viewport scales.
+            let solid_sprite = || Sprite::from_color(Color::NONE, tile_size);
             commands.spawn((
-                tile_sprite(ANIMATION_LAYER, '█'),
+                tile_sprite(ANIMATION_LAYER, solid_sprite()),
                 AnimationTile,
                 Name::new("AnimationTile"),
             ));
             if in_map {
                 commands.spawn((
-                    tile_sprite(FOREGROUND_LAYER, ' '),
+                    tile_sprite(FOREGROUND_LAYER, glyph_sprite(' ')),
                     ForegroundTile,
                     Name::new("ForegroundTile"),
                 ));
                 commands.spawn((
-                    tile_sprite(BACKGROUND_LAYER, '█'),
+                    tile_sprite(BACKGROUND_LAYER, solid_sprite()),
                     BackgroundTile,
                     Name::new("BackgroundTile"),
                 ));
                 for lane in 0..2 {
                     commands.spawn((
-                        tile_sprite(PROJECTILE_LAYER, '•'),
+                        tile_sprite(PROJECTILE_LAYER, glyph_sprite('•')),
                         ProjectileTile::Flight(lane),
                         Name::new("ProjectileTile"),
                     ));
                 }
                 commands.spawn((
-                    tile_sprite(PROJECTILE_IMPACT_LAYER, '○'),
+                    tile_sprite(PROJECTILE_IMPACT_LAYER, glyph_sprite('○')),
                     ProjectileTile::Impact,
                     Name::new("ProjectileImpactTile"),
                 ));
@@ -982,6 +986,30 @@ mod tests {
         geometry::GridRay,
         systems::{camera::fit_camera_viewport, hover_tooltip::map_tooltip, player::init_player},
     };
+
+    #[test]
+    fn terminal_uses_the_atlas_only_for_glyphs() {
+        let terminal = Terminal::default();
+        let size = Vec2::splat(terminal.tile_size as f32);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .init_asset::<TextureAtlasLayout>()
+            .insert_resource(terminal)
+            .add_systems(Startup, init_terminal);
+        app.update();
+
+        let world = app.world_mut();
+        let mut fills =
+            world.query_filtered::<&Sprite, Or<(With<BackgroundTile>, With<AnimationTile>)>>();
+        assert!(fills.iter(world).next().is_some());
+        assert!(fills
+            .iter(world)
+            .all(|sprite| { sprite.texture_atlas.is_none() && sprite.custom_size == Some(size) }));
+        let mut glyphs = world.query_filtered::<&Sprite, With<ForegroundTile>>();
+        assert!(glyphs.iter(world).next().unwrap().texture_atlas.is_some());
+    }
 
     #[test]
     fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
