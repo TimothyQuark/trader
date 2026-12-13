@@ -45,7 +45,7 @@ use crate::{
         melee::melee_combat_system,
         pirate_ai::pirate_ai,
         player::init_player,
-        ranged::{advance_projectiles, update_autofire},
+        ranged::{advance_projectiles, autofire_input, update_autofire},
         regen::{regen_health, regen_shields},
         terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
         time::{increment_time, GameTime},
@@ -95,6 +95,9 @@ fn register_frame_systems(app: &mut App) {
     app.add_systems(
         Update,
         (
+            autofire_input
+                .run_if(in_state(AppState::AwaitingInput))
+                .before(update_sidebars),
             update_sidebars.after(inventory_menu_input),
             map_tooltip.run_if(run_map_tooltip),
         )

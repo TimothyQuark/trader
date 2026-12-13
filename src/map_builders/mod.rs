@@ -11,7 +11,13 @@ use rand::RngExt;
 use self::{empty_space::EmptySpaceBuilder, graveyard::GraveyardBuilder};
 use crate::{
     catalog::{item_catalog::ItemCatalog, ship_chassis::ShipChassisCatalog, spawn::SpawnCatalog},
-    components::{combat::RangedCharge, common::DeleteOnNewLevel, map::Position, ships::Player},
+    components::{
+        combat::{PlayerAutofire, RangedCharge},
+        common::DeleteOnNewLevel,
+        map::Position,
+        rendering::TargetHighlight,
+        ships::Player,
+    },
     resources::RunProgress,
     systems::{
         ambush::schedule_graveyard_ambush,
@@ -64,7 +70,7 @@ pub fn build_new_map(
     mut commands: Commands,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
-    mut player_query: Query<(Entity, &mut Position), With<Player>>,
+    mut player_query: Query<(Entity, &mut Position, Option<&mut PlayerAutofire>), With<Player>>,
     d_query: Query<Entity, With<DeleteOnNewLevel>>, // Entities to delete
     mut progress: ResMut<RunProgress>,
     game_time: Res<GameTime>,
@@ -125,9 +131,15 @@ pub fn build_new_map(
     commands.insert_resource(new_map);
 
     // Move the player to starting XY position
-    let (player, mut player_position) = player_query.single_mut().unwrap();
+    let (player, mut player_position, autofire) = player_query.single_mut().unwrap();
     *player_position = result.get_starting_position();
-    commands.entity(player).remove::<RangedCharge>();
+    commands
+        .entity(player)
+        .remove::<(RangedCharge, TargetHighlight)>();
+    if let Some(mut autofire) = autofire {
+        autofire.priority = None;
+        autofire.last_target = None;
+    }
 
     // Spawn entities on the map
     result.spawn_entities(&mut commands, &items, &chassis, &spawn_tables);
@@ -161,7 +173,7 @@ pub trait MapBuilder {
 mod tests {
     use std::path::Path;
 
-    use bevy::state::app::StatesPlugin;
+    use bevy::{state::app::StatesPlugin, time::Real};
 
     use super::*;
     use crate::{
@@ -226,6 +238,7 @@ mod tests {
         )
         .unwrap();
         app.add_plugins(StatesPlugin)
+            .init_resource::<Time<Real>>()
             .insert_resource(items)
             .insert_resource(chassis)
             .insert_resource(tables)

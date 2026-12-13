@@ -10,6 +10,24 @@ pub struct WantsToMelee {
     pub target: Entity,
 }
 
+/// Player preferences and the last target acquired by autofire.
+#[derive(Component)]
+pub(crate) struct PlayerAutofire {
+    pub enabled: bool,
+    pub priority: Option<Entity>,
+    pub last_target: Option<Entity>,
+}
+
+impl Default for PlayerAutofire {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            priority: None,
+            last_target: None,
+        }
+    }
+}
+
 /// A ship's current autofire target and the tick when its shot is ready.
 #[derive(Component)]
 pub(crate) struct RangedCharge {

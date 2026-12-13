@@ -9,6 +9,7 @@ use crate::{
         ship_chassis::{ShipChassisCatalog, INITIAL_PLAYER_CHASSIS},
     },
     components::{
+        combat::PlayerAutofire,
         common::GameName,
         map::Position,
         rendering::Renderable,
@@ -33,6 +34,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
     let player = commands
         .spawn_empty()
         .insert(Player)
+        .insert(PlayerAutofire::default())
         .insert(Ship)
         .insert(Faction(PLAYER_FACTION_ID.to_owned()))
         .insert(Name::new("Player")) // Used by Bevy, can see name in WorldDebugger

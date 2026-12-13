@@ -1,18 +1,122 @@
 //! Charges automatic shots and advances projectiles after ships move.
 
-use bevy::prelude::*;
+use std::time::Duration;
+
+use bevy::{prelude::*, time::Real};
 
 use super::{map::Map, time::GameTime};
 use crate::{
     catalog::faction_catalog::FactionCatalog,
     components::{
-        combat::{HitKind, PendingHit, PendingHits, Projectile, RangedCharge},
+        combat::{HitKind, PendingHit, PendingHits, PlayerAutofire, Projectile, RangedCharge},
         common::DeleteOnNewLevel,
         map::{Position, VisionRange},
+        rendering::TargetHighlight,
         ships::{Faction, Player, Ship, ShipAi, ShipStats},
     },
     geometry::GridRay,
 };
+
+const TARGET_HIGHLIGHT_DURATION: Duration = Duration::from_secs(3);
+
+type Targets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Position,
+        &'static ShipStats,
+        &'static Faction,
+    ),
+    With<Ship>,
+>;
+
+struct Targeting<'a> {
+    origin: &'a Position,
+    faction: &'a Faction,
+    vision: &'a VisionRange,
+    weapon_range: u32,
+    factions: &'a FactionCatalog,
+}
+
+impl Targeting<'_> {
+    fn distance(&self, position: &Position, stats: &ShipStats, faction: &Faction) -> Option<u32> {
+        let distance = self.origin.step_distance(position);
+        (distance > 0
+            && distance <= self.weapon_range
+            && stats.curr_health > 0
+            && self.vision.contains(self.origin, position)
+            && self.factions.is_hostile(&self.faction.0, &faction.0))
+        .then_some(distance)
+    }
+
+    fn eligible<'a>(&'a self, targets: &'a Targets) -> impl Iterator<Item = (u32, Entity)> + 'a {
+        targets
+            .iter()
+            .filter_map(|(target, position, stats, faction)| {
+                self.distance(position, stats, faction)
+                    .map(|distance| (distance, target))
+            })
+    }
+}
+
+/// Changes player weapon settings without advancing the turn.
+pub(crate) fn autofire_input(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    factions: Res<FactionCatalog>,
+    player: Single<
+        (
+            Entity,
+            &Position,
+            &ShipStats,
+            &Faction,
+            &VisionRange,
+            &mut PlayerAutofire,
+        ),
+        With<Player>,
+    >,
+    targets: Targets,
+) {
+    let toggle = keys.just_pressed(KeyCode::KeyF);
+    let cycle = keys.just_pressed(KeyCode::KeyX);
+    if !toggle && !cycle {
+        return;
+    }
+    debug!("---------- Autofire Input running ----------");
+
+    let (player, origin, stats, faction, vision, mut autofire) = player.into_inner();
+    if stats.ranged_range == 0 {
+        return;
+    }
+
+    if toggle {
+        autofire.enabled = !autofire.enabled;
+        if !autofire.enabled {
+            autofire.last_target = None;
+            commands
+                .entity(player)
+                .remove::<(RangedCharge, TargetHighlight)>();
+        }
+    }
+
+    if cycle {
+        let targeting = Targeting {
+            origin,
+            faction,
+            vision,
+            weapon_range: stats.ranged_range,
+            factions: &factions,
+        };
+        let mut eligible: Vec<_> = targeting.eligible(&targets).collect();
+        eligible.sort_unstable_by_key(|&(distance, target)| (distance, target.index()));
+        let next = eligible
+            .iter()
+            .position(|&(_, target)| Some(target) == autofire.priority)
+            .map_or(0, |index| index + 1);
+        autofire.priority = eligible.get(next).map(|&(_, target)| target);
+    }
+}
 
 /// Checks each crossed tile for the designated target, ignoring all other occupants and terrain.
 pub(crate) fn advance_projectiles(
@@ -63,8 +167,9 @@ pub(crate) fn advance_projectiles(
 pub(crate) fn update_autofire(
     mut commands: Commands,
     time: Res<GameTime>,
+    real_time: Res<Time<Real>>,
     factions: Res<FactionCatalog>,
-    shooters: Query<
+    mut shooters: Query<
         (
             Entity,
             &Position,
@@ -74,29 +179,30 @@ pub(crate) fn update_autofire(
             Has<Player>,
             Option<&ShipAi>,
             Option<&RangedCharge>,
+            Option<&mut PlayerAutofire>,
         ),
         With<Ship>,
     >,
-    targets: Query<(Entity, &Position, &ShipStats, &Faction), With<Ship>>,
+    targets: Targets,
 ) {
     debug!("---------- Autofire running ----------");
 
-    for (shooter, origin, stats, faction, vision, is_player, ai, charge) in &shooters {
+    for (shooter, origin, stats, faction, vision, is_player, ai, charge, autofire) in &mut shooters
+    {
         if stats.curr_health <= 0
             || stats.ranged_range == 0
             || (!is_player && ai != Some(&ShipAi::PursueHostiles))
+            || autofire.as_ref().is_some_and(|autofire| !autofire.enabled)
         {
             continue;
         }
 
-        let target_distance = |position, target_stats: &ShipStats, target_faction: &Faction| {
-            let distance = origin.step_distance(position);
-            (distance > 0
-                && distance <= stats.ranged_range
-                && target_stats.curr_health > 0
-                && vision.contains(origin, position)
-                && factions.is_hostile(&faction.0, &target_faction.0))
-            .then_some(distance)
+        let targeting = Targeting {
+            origin,
+            faction,
+            vision,
+            weapon_range: stats.ranged_range,
+            factions: &factions,
         };
 
         if let Some(charge) = charge {
@@ -108,7 +214,10 @@ pub(crate) fn update_autofire(
             let Ok((target, aim, target_stats, target_faction)) = targets.get(charge.target) else {
                 continue;
             };
-            if target_distance(aim, target_stats, target_faction).is_none() {
+            if targeting
+                .distance(aim, target_stats, target_faction)
+                .is_none()
+            {
                 continue;
             }
 
@@ -123,17 +232,27 @@ pub(crate) fn update_autofire(
                 origin.clone(),
                 DeleteOnNewLevel,
             ));
-        } else if let Some((_, target)) = targets
-            .iter()
-            .filter_map(|(target, position, stats, faction)| {
-                target_distance(position, stats, faction).map(|distance| (distance, target))
-            })
-            .min_by_key(|&(distance, target)| (distance, target.index()))
-        {
+        } else {
+            let priority = autofire.as_ref().and_then(|autofire| autofire.priority);
+            let eligible = targeting.eligible(&targets);
+            let Some((_, target)) = eligible.min_by_key(|&(distance, target)| {
+                (Some(target) != priority, distance, target.index())
+            }) else {
+                continue;
+            };
             commands.entity(shooter).insert(RangedCharge {
                 target,
                 ready_tick: time.tick.saturating_add(stats.ranged_speed),
             });
+            if let Some(mut autofire) =
+                autofire.filter(|settings| settings.last_target != Some(target))
+            {
+                autofire.last_target = Some(target);
+                commands.entity(shooter).insert(TargetHighlight {
+                    target,
+                    expires_at: real_time.elapsed() + TARGET_HIGHLIGHT_DURATION,
+                });
+            }
         }
     }
 }
@@ -157,6 +276,7 @@ mod tests {
         let mut map = Map::new(12, 6);
         map.tiles.fill(MapTileType::Space);
         app.insert_resource(map)
+            .init_resource::<Time<Real>>()
             .insert_resource(test_faction_catalog())
             .insert_resource(GameTime { tick: 0 })
             .init_resource::<GameLog>()
@@ -305,5 +425,106 @@ mod tests {
             app.world().get::<RangedCharge>(shooter).unwrap().target,
             other
         );
+    }
+
+    #[test]
+    fn priority_cycles_without_spending_time_and_toggle_preserves_airborne_shots() {
+        let mut app = combat_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, autofire_input);
+        let world = app.world_mut();
+        let shooter = spawn_ship(world, Position { x: 1, y: 1 }, "player");
+        world.entity_mut(shooter).insert((
+            Player,
+            PlayerAutofire::default(),
+            WaitTimer { turns: 0 },
+        ));
+        let near = spawn_ship(world, Position { x: 4, y: 1 }, "pirates");
+        let far = spawn_ship(world, Position { x: 7, y: 1 }, "pirates");
+
+        for expected in [Some(near), Some(far), None, Some(near), Some(far)] {
+            press_control(&mut app, KeyCode::KeyX);
+            let world = app.world();
+            assert_eq!(
+                world.get::<PlayerAutofire>(shooter).unwrap().priority,
+                expected
+            );
+            assert_eq!(world.resource::<GameTime>().tick, 0);
+            assert_eq!(world.get::<WaitTimer>(shooter).unwrap().turns, 0);
+        }
+
+        combat_tick(&mut app, 20);
+        assert_eq!(
+            app.world().get::<RangedCharge>(shooter).unwrap().target,
+            far
+        );
+        press_control(&mut app, KeyCode::KeyX); // Return to auto for the next charge.
+        assert_eq!(
+            app.world().get::<RangedCharge>(shooter).unwrap().target,
+            far
+        );
+        combat_tick(&mut app, 25);
+        combat_tick(&mut app, 26);
+        assert_eq!(
+            app.world().get::<RangedCharge>(shooter).unwrap().target,
+            near
+        );
+
+        press_control(&mut app, KeyCode::KeyF);
+        let world = app.world_mut();
+        assert!(!world.get::<PlayerAutofire>(shooter).unwrap().enabled);
+        assert!(world.get::<RangedCharge>(shooter).is_none());
+        assert_eq!(world.query::<&Projectile>().iter(world).count(), 1);
+        assert_eq!(world.resource::<GameTime>().tick, 26);
+        combat_tick(&mut app, 27);
+        assert!(app.world().get::<RangedCharge>(shooter).is_none());
+        let far_stats = app.world().get::<ShipStats>(far).unwrap();
+        assert_eq!(far_stats.curr_health, far_stats.max_health - 2);
+    }
+
+    #[test]
+    fn highlight_restarts_only_when_autofire_acquires_a_new_target() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let shooter = spawn_ship(world, Position { x: 1, y: 1 }, "player");
+        world
+            .entity_mut(shooter)
+            .insert((Player, PlayerAutofire::default()));
+        let first = spawn_ship(world, Position { x: 4, y: 1 }, "pirates");
+        let second = spawn_ship(world, Position { x: 7, y: 1 }, "pirates");
+
+        combat_tick(&mut app, 20);
+        let highlight = app.world().get::<TargetHighlight>(shooter).unwrap();
+        assert_eq!(highlight.target, first);
+        assert_eq!(highlight.expires_at, Duration::from_secs(3));
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_secs(1));
+        combat_tick(&mut app, 25);
+        combat_tick(&mut app, 26);
+        assert_eq!(
+            app.world()
+                .get::<TargetHighlight>(shooter)
+                .unwrap()
+                .expires_at,
+            Duration::from_secs(3)
+        );
+
+        app.world_mut().despawn(first);
+        combat_tick(&mut app, 31);
+        combat_tick(&mut app, 32);
+        let highlight = app.world().get::<TargetHighlight>(shooter).unwrap();
+        assert_eq!(highlight.target, second);
+        assert_eq!(highlight.expires_at, Duration::from_secs(4));
+    }
+
+    fn press_control(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(key);
     }
 }

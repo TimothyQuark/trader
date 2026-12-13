@@ -29,6 +29,8 @@ Moving toward an adjacent ship attacks it instead of moving. This works in all e
 | Hold `Left Shift` and press `←` or `→` | Move diagonally up-left or up-right. |
 | Hold `Left Ctrl` and press `←` or `→` | Move diagonally down-left or down-right. |
 | `.` | Wait one turn without moving. |
+| `F` | Toggle autofire without spending a turn. |
+| `X` | Cycle ranged priority targets, then return to automatic selection. |
 | `E` | Enter the wormhole on your tile to travel to the next map. |
 | `I` | Open **Ship Cargo**. |
 | `G` | Open **Debris Pickup** on ordinary debris. On a wreck, the first press spends three ticks searching; press again to pick up any salvage. |

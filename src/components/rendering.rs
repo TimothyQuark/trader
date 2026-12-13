@@ -1,6 +1,10 @@
 //! Components that identify terminal layers, sidebar text, and visible map entities.
 
+use std::time::Duration;
+
 use bevy::prelude::*;
+
+use super::map::Position;
 
 // Component attached to the 2D camera to make it easily identifiable
 #[derive(Component)]
@@ -17,6 +21,33 @@ pub struct ForegroundTile;
 
 #[derive(Component)]
 pub struct BackgroundTile;
+
+#[derive(Component)]
+pub(crate) struct AnimationTile;
+
+#[derive(Component)]
+pub(crate) struct ProjectileTile;
+
+/// A temporary tile highlight that follows a ship.
+#[derive(Component)]
+pub(crate) struct TargetHighlight {
+    pub target: Entity,
+    pub expires_at: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImpactKind {
+    Shield,
+    Hull,
+}
+
+/// Ordered projectile impact flashes at a tile, independent of the ships involved.
+#[derive(Component)]
+pub(crate) struct ImpactFlash {
+    pub position: Position,
+    pub started_at: Duration,
+    pub impacts: Vec<ImpactKind>,
+}
 
 // struct LeftSidebarText;
 

@@ -1,15 +1,18 @@
 //! Applies pending damage, removes destroyed ships, and drops surviving cargo.
 
-use bevy::prelude::*;
+use std::collections::BTreeMap;
+
+use bevy::{prelude::*, time::Real};
 use rand::{rngs::StdRng, SeedableRng};
 
 use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
-        combat::{HitKind, PendingHits},
-        common::GameName,
+        combat::{HitKind, PendingHits, PlayerAutofire},
+        common::{DeleteOnNewLevel, GameName},
         inventory::Inventory,
         map::Position,
+        rendering::{ImpactFlash, ImpactKind},
         ships::{Player, Ship, ShipStats},
         timers::ShieldTimer,
     },
@@ -21,18 +24,21 @@ const SHIELD_RECHARGE_DELAY_TICKS: u64 = 10;
 
 /// Resolves each hit against shields or hull, then advances to death processing.
 pub fn damage_system(
+    mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,
     mut hits: ResMut<PendingHits>,
     time: Res<GameTime>,
-    mut ships: Query<(&mut ShipStats, Option<&mut ShieldTimer>), With<Ship>>,
+    real_time: Res<Time<Real>>,
+    mut ships: Query<(&mut ShipStats, Option<&mut ShieldTimer>, Option<&Position>), With<Ship>>,
 ) {
     debug!("---------- Damage System running! ----------");
 
+    let mut flashes: BTreeMap<Position, Vec<ImpactKind>> = BTreeMap::new();
     for hit in hits.drain() {
         if hit.damage == 0 {
             continue;
         }
-        let Ok((mut ship_stats, shield_timer)) = ships.get_mut(hit.target) else {
+        let Ok((mut ship_stats, shield_timer, position)) = ships.get_mut(hit.target) else {
             continue;
         };
 
@@ -40,7 +46,7 @@ pub fn damage_system(
             timer.next_recharge_tick = time.tick.saturating_add(SHIELD_RECHARGE_DELAY_TICKS);
         }
 
-        if hit.kind == HitKind::Ranged && ship_stats.curr_shields > 0 {
+        let impact = if hit.kind == HitKind::Ranged && ship_stats.curr_shields > 0 {
             let old_shields = ship_stats.curr_shields;
             ship_stats.curr_shields = old_shields.saturating_sub_unsigned(hit.damage).max(0);
             info!(
@@ -50,21 +56,39 @@ pub fn damage_system(
                 ship_stats.curr_shields
             );
             // A shield that was up absorbs the whole hit, even when it breaks.
-            continue;
+            ImpactKind::Shield
+        } else {
+            let old_health = ship_stats.curr_health;
+            ship_stats.curr_health = old_health.saturating_sub_unsigned(hit.damage);
+            info!(
+                "Entity {} has taken {} damage ({}/{}) -> ({}/{})",
+                hit.target.index(),
+                hit.damage,
+                old_health,
+                ship_stats.max_health,
+                ship_stats.curr_health,
+                ship_stats.max_health
+            );
+            ImpactKind::Hull
+        };
+
+        if let Some(position) = position.filter(|_| hit.kind == HitKind::Ranged) {
+            let impacts = flashes.entry(position.clone()).or_default();
+            if impacts.last() != Some(&impact) {
+                impacts.push(impact);
+            }
         }
+    }
 
-        let old_health = ship_stats.curr_health;
-        ship_stats.curr_health = old_health.saturating_sub_unsigned(hit.damage);
-
-        info!(
-            "Entity {} has taken {} damage ({}/{}) -> ({}/{})",
-            hit.target.index(),
-            hit.damage,
-            old_health,
-            ship_stats.max_health,
-            ship_stats.curr_health,
-            ship_stats.max_health
-        );
+    for (position, impacts) in flashes {
+        commands.spawn((
+            ImpactFlash {
+                position,
+                impacts,
+                started_at: real_time.elapsed(),
+            },
+            DeleteOnNewLevel,
+        ));
     }
 
     // Transition to next state, DeleteDead
@@ -77,6 +101,7 @@ pub fn delete_the_dead(
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
     time: Res<GameTime>,
+    mut player_autofire: Query<&mut PlayerAutofire, With<Player>>,
     ship_query: Query<
         (
             Entity,
@@ -122,6 +147,11 @@ pub fn delete_the_dead(
 
         log.new_log(format!("The {} has died", name.name), time.tick);
 
+        if let Ok(mut autofire) = player_autofire.single_mut() {
+            if autofire.priority == Some(entity) {
+                autofire.priority = None;
+            }
+        }
         commands.entity(entity).despawn();
         info!("{} (entity {}) has died", name.name, entity.index());
     }
@@ -148,6 +178,7 @@ mod tests {
     fn combat_app() -> App {
         let mut app = App::new();
         app.init_resource::<PendingHits>()
+            .init_resource::<Time<Real>>()
             .init_resource::<NextState<AppState>>()
             .init_resource::<GameLog>()
             .insert_resource(GameTime { tick: 20 })
@@ -191,6 +222,10 @@ mod tests {
         let world = app.world_mut();
         let single_hit_target = spawn_ship(world);
         let two_hit_target = spawn_ship(world);
+        let impact_position = Position { x: 2, y: 1 };
+        world
+            .entity_mut(two_hit_target)
+            .insert(impact_position.clone());
         let first = world.spawn_empty().id();
         let second = world.spawn_empty().id();
         let (first, second) = (first.min(second), first.max(second));
@@ -217,6 +252,10 @@ mod tests {
         let double = app.world().get::<ShipStats>(two_hit_target).unwrap();
         assert_eq!(double.curr_shields, 0);
         assert_eq!(double.curr_health, double.max_health - 4);
+        let world = app.world_mut();
+        let flash = world.query::<&ImpactFlash>().single(world).unwrap();
+        assert_eq!(flash.position, impact_position);
+        assert_eq!(flash.impacts, [ImpactKind::Shield, ImpactKind::Hull]);
     }
 
     #[test]
