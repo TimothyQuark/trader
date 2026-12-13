@@ -67,6 +67,7 @@
     {"action": "webfetch", "resource": "https://opencode.ai/*", "effect": "allow"},
     {"action": "webfetch", "resource": "https://docs.rs/*", "effect": "allow"},
     {"action": "webfetch", "resource": "https://bevy.org/learn/*", "effect": "allow"},
+    {"action": "webfetch", "resource": "https://raw.githubusercontent.com/bevyengine/bevy/*", "effect": "allow"},
 
     // Explicit ask
     {"action": "shell", "resource": "echo *>", "effect": "ask"}, // Piped echo should ask
