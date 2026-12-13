@@ -14,9 +14,17 @@ https://github.com/rust-lang/rust/issues/67159#issuecomment-987882771 (possible 
 https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-using-cfg-in-rust
  */
 
-// use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
+use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
-use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
+use bevy::{
+    app::PanicHandlerPlugin,
+    asset::io::file::FileAssetReader,
+    camera::CameraUpdateSystems,
+    input::common_conditions::input_just_pressed,
+    log::LogPlugin,
+    prelude::*,
+    window::{MonitorSelection, WindowMode, WindowResized, WindowScaleFactorChanged},
+};
 // use bevy_inspector_egui::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
@@ -33,11 +41,11 @@ use crate::{
     resources::RunProgress,
     systems::{
         ambush::spawn_due_ambush,
-        camera::init_camera,
+        camera::{fit_camera_viewport, init_camera},
         damage_system::{damage_system, delete_the_dead},
-        hover_tooltip::{fit_tooltip_background, map_tooltip, run_map_tooltip},
+        hover_tooltip::{fit_tooltip_background, map_tooltip},
         // debugging::debug_states,
-        input::{complete_wreck_search, player_input},
+        input::{complete_wreck_search, player_input, quit_from_map},
         inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
         main_menu::{button_system, cleanup_menu, setup_main_menu},
         map::{init_map, update_player_visibility},
@@ -92,6 +100,13 @@ pub enum AppState {
     DropCargo,
 }
 
+fn map_is_active(state: Res<State<AppState>>) -> bool {
+    !matches!(
+        state.get(),
+        AppState::MainMenu | AppState::LoadGame | AppState::InventoryMenu | AppState::DropCargo
+    )
+}
+
 fn register_frame_systems(app: &mut App) {
     // Draw before player input can move a ship. RunAI refreshes the index and
     // player visibility before the next frame is drawn.
@@ -102,16 +117,28 @@ fn register_frame_systems(app: &mut App) {
                 .run_if(in_state(AppState::AwaitingInput))
                 .before(update_sidebars),
             update_sidebars.after(inventory_menu_input),
-            map_tooltip.run_if(run_map_tooltip),
+            map_tooltip.run_if(map_is_active),
         )
             .before(render_terminal),
     )
     .add_systems(Update, render_terminal)
     .add_systems(
+        Update,
+        quit_from_map
+            .run_if(input_just_pressed(KeyCode::Escape))
+            .run_if(map_is_active),
+    )
+    .add_systems(PostStartup, fit_camera_viewport.before(CameraUpdateSystems))
+    .add_systems(
         PostUpdate,
-        fit_tooltip_background
-            .after(bevy::sprite::update_text2d_layout)
-            .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        (
+            fit_camera_viewport.before(CameraUpdateSystems).run_if(
+                on_message::<WindowResized>.or_else(on_message::<WindowScaleFactorChanged>),
+            ),
+            fit_tooltip_background
+                .after(bevy::sprite::update_text2d_layout)
+                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        ),
     )
     .add_systems(
         Update,
@@ -240,7 +267,6 @@ fn main() -> AppExit {
 
     // Terminal resource
     let terminal = Terminal::default();
-    let (screen_width, screen_height) = terminal.get_screen_dim();
 
     // App Builder.
     app.insert_resource(items)
@@ -255,18 +281,17 @@ fn main() -> AppExit {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Space Trader".to_string(),
-                        resolution: (screen_width as u32, screen_height as u32).into(),
-                        resizable: false,
+                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
                         ..Default::default()
                     }),
                     ..default()
                 }),
         )
-        // .add_plugins((
-        //     // Check FPS with RUST_LOG=bevy_diagnostic=info cargo run
-        //     FrameTimeDiagnosticsPlugin::default(),
-        //     LogDiagnosticsPlugin::default(),
-        // ))
+        .add_plugins((
+            // Check FPS with RUST_LOG=bevy_diagnostic=info cargo run
+            FrameTimeDiagnosticsPlugin::default(),
+            LogDiagnosticsPlugin::default(),
+        ))
         // Resources
         .insert_resource(ClearColor(Color::BLACK)) // App bg color.
         .insert_resource(terminal)
@@ -283,4 +308,39 @@ fn main() -> AppExit {
     register_frame_systems(&mut app);
     register_turn_systems(&mut app);
     app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::state::app::StatesPlugin;
+
+    use super::*;
+
+    #[test]
+    fn escape_quits_on_the_map_but_not_in_menus() {
+        for (state, should_quit) in [
+            (AppState::AwaitingInput, true),
+            (AppState::RunAI, true),
+            (AppState::InventoryMenu, false),
+            (AppState::DropCargo, false),
+            (AppState::MainMenu, false),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(StatesPlugin)
+                .insert_state(state)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(
+                    Update,
+                    quit_from_map
+                        .run_if(input_just_pressed(KeyCode::Escape))
+                        .run_if(map_is_active),
+                );
+
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.update();
+            assert_eq!(app.should_exit(), should_quit.then_some(AppExit::Success));
+        }
+    }
 }

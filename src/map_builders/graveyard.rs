@@ -46,9 +46,9 @@ pub(super) struct GraveyardBuilder {
 }
 
 impl GraveyardBuilder {
-    pub(super) fn new(depth: i32) -> Self {
+    pub(super) fn new(depth: i32, width: u32, height: u32) -> Self {
         Self {
-            map: Map::new(40, 24),
+            map: Map::new(width, height),
             depth,
             wreck_sites: Vec::new(),
         }
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn encounter_tiles_leave_the_only_escape_route_and_wrecks_open() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         builder.map.tiles.fill(MapTileType::Wall);
         let start = builder.get_starting_position();
         let exit = builder.map.xy_idx(8, start.y);
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn graveyards_have_the_requested_clusters_and_a_reachable_exit() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         let mut observed_sectors = HashSet::new();
         let mut asteroids_on_edges = [false; 3];
         for cluster_count in 0..=*ASTEROID_CLUSTER_COUNT.end() {
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn blocked_exit_gets_two_routes_without_clearing_an_entire_asteroid_barrier() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         let map = &mut builder.map;
         let barrier_x = map.width as i32 / 2;
         let top = map.height as i32 - 1;

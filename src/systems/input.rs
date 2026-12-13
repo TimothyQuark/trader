@@ -43,6 +43,13 @@ enum PlayerAction {
     EnterWormhole,     // Player tries to enter wormhole and go to next level
 }
 
+/// Quits from the map, including while automatic turns are running.
+pub(crate) fn quit_from_map(mut exit: MessageWriter<AppExit>) {
+    debug!("---------- Quitting from the map ----------");
+
+    exit.write(AppExit::Success);
+}
+
 /// Handles keyboard input while the player can act and charges time for in-world actions.
 pub fn player_input(
     mut repeat: Local<Option<MovementRepeat>>,

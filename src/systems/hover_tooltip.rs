@@ -15,7 +15,6 @@ use crate::{
     },
     text::default_textstyle,
     utilities::convert_cursor_to_world_coords,
-    AppState,
 };
 
 const TOOLTIP_PADDING: f32 = 4.0;
@@ -25,37 +24,18 @@ const TOOLTIP_TEXT_LAYER: f32 = TOOLTIP_BACKGROUND_LAYER + 1.0;
 #[derive(Component)]
 pub(crate) struct TooltipBackground;
 
-/// Map Tooltip should only run if AppState is not in another game menu
-pub fn run_map_tooltip(state: Res<State<AppState>>) -> bool {
-    match state.get() {
-        AppState::MainMenu | AppState::InventoryMenu | AppState::DropCargo | AppState::LoadGame => {
-            false
-        }
-        AppState::NewGame
-        | AppState::NextLevel
-        | AppState::AwaitingInput
-        | AppState::IncrementTime
-        | AppState::RunAI
-        | AppState::RunCombat
-        | AppState::RunDamage
-        | AppState::DeleteDead
-        | AppState::RunTimers
-        | AppState::GameOver => true,
-    }
-}
-
 /// System which highlights a map tile and presents information about it
 pub fn map_tooltip(
     mut current_ent: Local<usize>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    window: Single<&mut Window>,
+    window: Single<&Window>,
     mut terminal: ResMut<Terminal>,
     buttons: Res<ButtonInput<MouseButton>>,
     map: Res<Map>,
     query: Query<(&Position, Option<&ShipStats>, &GameName, Option<&Player>), With<Renderable>>,
     h_query: Query<Entity, With<MouseTooltip>>,
-    c_query: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    camera: Single<(&Camera, &GlobalTransform), With<MainCamera>>,
 ) {
     trace!("---------- Updating map tooltip ----------");
 
@@ -65,12 +45,11 @@ pub fn map_tooltip(
         commands.entity(entity).despawn();
     }
 
-    let Some(position) = window.cursor_position() else {
+    let (camera, transform) = camera.into_inner();
+    let Some(mouse_coords) = convert_cursor_to_world_coords(&window, camera, transform) else {
         return;
     };
-    let cell_x = (position.x / terminal.tile_size as f32) as u32;
-    let row_from_top = (position.y / terminal.tile_size as f32) as u32;
-    let Some(cell_y) = (terminal.terminal_height - 1).checked_sub(row_from_top) else {
+    let Some((cell_x, cell_y)) = terminal.world_to_cell(mouse_coords) else {
         return;
     };
     let Some(map_idx) = terminal.map_tile_at(&map, cell_x, cell_y) else {
@@ -81,7 +60,6 @@ pub fn map_tooltip(
         return;
     }
 
-    let mouse_coords = convert_cursor_to_world_coords(window, &c_query).unwrap();
     let terminal_idx = terminal.xy_idx(cell_x, cell_y);
     terminal.highlight_tiles(&[(terminal_idx, css::PINK.into())]);
 

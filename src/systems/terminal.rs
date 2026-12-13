@@ -130,54 +130,38 @@ pub struct Terminal {
 }
 
 impl Default for Terminal {
-    /// Returns default Terminal resource.
-    ///
-    /// Tile size: 20 pixels\
-    /// Screen width: 1080 pixels\
-    /// Screen height: 720 pixels\
-    /// Top Sidebar: 1 tile
-    /// Bottom Sidebar: 11 tiles
-    /// Right Sidebar: 14 tiles
+    /// Creates the fixed 1920 × 1080 game layout with an 80 × 40 map.
     fn default() -> Self {
-        let tile_size = 20;
-        let screen_width = 1080;
-        let screen_height = 720;
+        const TILE_SIZE: u32 = 20;
+        const SCREEN_WIDTH: u32 = 1920;
+        const SCREEN_HEIGHT: u32 = 1080;
+        const TOP_SIDEBAR_HEIGHT: u32 = 1;
+        const BOTTOM_SIDEBAR_HEIGHT: u32 = 13;
+        const RIGHT_SIDEBAR_WIDTH: u32 = 16;
 
-        let terminal_width = screen_width / tile_size;
-        let terminal_height = screen_height / tile_size;
-
-        let top_sidebar_height = 1;
-        let bottom_sidebar_height = 11;
-        let right_sidebar_width = 14;
+        let terminal_width = SCREEN_WIDTH / TILE_SIZE;
+        let terminal_height = SCREEN_HEIGHT / TILE_SIZE;
+        let cells = (terminal_width * terminal_height) as usize;
 
         Self {
-            tile_size,
-            screen_width,
-            screen_height,
+            tile_size: TILE_SIZE,
+            screen_width: SCREEN_WIDTH,
+            screen_height: SCREEN_HEIGHT,
             terminal_width,
             terminal_height,
-            foreground_tiles: vec![
-                (0, Some(css::BLUE.into()));
-                (screen_width / tile_size * screen_height / tile_size) as usize
-            ],
-            background_tiles: vec![
-                (0, Some(css::PINK.into()));
-                (screen_width / tile_size * screen_height / tile_size) as usize
-            ],
-            animation_tiles: vec![None; (terminal_width * terminal_height) as usize],
-            projectile_tiles: vec![
-                ProjectileCell::default();
-                (terminal_width * terminal_height) as usize
-            ],
-            top_sidebar_height,
-            bottom_sidebar_height,
-            right_sidebar_width,
+            foreground_tiles: vec![(0, None); cells],
+            background_tiles: vec![(0, None); cells],
+            animation_tiles: vec![None; cells],
+            projectile_tiles: vec![ProjectileCell::default(); cells],
+            top_sidebar_height: TOP_SIDEBAR_HEIGHT,
+            bottom_sidebar_height: BOTTOM_SIDEBAR_HEIGHT,
+            right_sidebar_width: RIGHT_SIDEBAR_WIDTH,
 
             top_sidebar_text: "This is default text".to_string(),
-            bottom_sidebar_text: vec![String::new(); bottom_sidebar_height as usize],
+            bottom_sidebar_text: vec![String::new(); BOTTOM_SIDEBAR_HEIGHT as usize],
             right_sidebar_text: vec![
-                "Right sidebar text (From Terminal)\n".to_string();
-                (terminal_height - bottom_sidebar_height - top_sidebar_height)
+                String::new();
+                (terminal_height - BOTTOM_SIDEBAR_HEIGHT - TOP_SIDEBAR_HEIGHT)
                     as usize
             ],
             highlight_tiles: vec![],
@@ -253,11 +237,22 @@ impl Terminal {
         (term_x_idx, term_y_idx)
     }
 
-    fn map_view_size(&self) -> (u32, u32) {
+    pub(crate) fn map_view_size(&self) -> (u32, u32) {
         (
             self.terminal_width - self.right_sidebar_width,
             self.terminal_height - self.top_sidebar_height - self.bottom_sidebar_height,
         )
+    }
+
+    /// Converts a point on the centered terminal to a cell, counting rows from the bottom.
+    pub(crate) fn world_to_cell(&self, position: Vec2) -> Option<(u32, u32)> {
+        let size = Vec2::new(self.screen_width as f32, self.screen_height as f32);
+        let position = position + size / 2.0;
+        if !(position.cmpge(Vec2::ZERO) & position.cmplt(size)).all() {
+            return None;
+        }
+        let cell = (position / self.tile_size as f32).as_uvec2();
+        Some((cell.x, cell.y))
     }
 
     /// Returns the map tile at a terminal cell, excluding sidebars and unused cells.
@@ -327,55 +322,9 @@ pub fn init_terminal(
     // Order of these loops matters because it sets idx
     for y in (y_min..y_max).step_by(terminal.tile_size as usize) {
         for x in (x_min..x_max).step_by(terminal.tile_size as usize) {
-            // println!("x:{}, y: {}", x, y);
-
-            // Spawn foreground glyph tiles
-            commands.spawn((
-                Sprite {
-                    color: css::PINK.into(),
-                    ..Sprite::from_atlas_image(
-                        texture_handle.clone(), // Cloning the handle is cheap
-                        TextureAtlas {
-                            layout: texture_atlas_layout_handle.clone(), // Cloning the handle is cheap
-                            index: 3,                                    // Debug sprite
-                        },
-                    )
-                },
-                Transform {
-                    // Translation is middle of sprite, hence iterator uses stuff like tile_size / 2.0 etc
-                    translation: Vec3::new(x as f32, y as f32, FOREGROUND_LAYER),
-                    scale: Vec3::splat(1.0),
-                    ..Default::default()
-                },
-                TerminalTile { idx },
-                ForegroundTile,
-                Name::new("ForegroundTile"),
-            ));
-
-            // Spawn background glyph tiles
-            commands.spawn((
-                Sprite {
-                    color: css::GREEN.into(),
-                    ..Sprite::from_atlas_image(
-                        texture_handle.clone(), // Cloning the handle is cheap
-                        TextureAtlas {
-                            layout: texture_atlas_layout_handle.clone(), // Cloning the handle is cheap
-                            index: 10,                                   // Debug sprite
-                        },
-                    )
-                },
-                Transform {
-                    // Translation is middle of sprite, hence iterator uses stuff like tile_size / 2.0 etc
-                    translation: Vec3::new(x as f32, y as f32, BACKGROUND_LAYER),
-                    scale: Vec3::splat(1.0),
-                    ..Default::default()
-                },
-                TerminalTile { idx },
-                BackgroundTile,
-                Name::new("BackgroundTile"),
-            ));
-
-            let overlay_tile = |layer, glyph| {
+            let (column, row) = terminal.idx_xy(idx as u32);
+            let in_map = column < map_width && map_rows.contains(&row);
+            let tile_sprite = |layer, glyph| {
                 (
                     Sprite {
                         color: Color::NONE,
@@ -389,24 +338,34 @@ pub fn init_terminal(
                     },
                     Transform::from_xyz(x as f32, y as f32, layer),
                     TerminalTile { idx },
+                    Visibility::Hidden,
                 )
             };
             commands.spawn((
-                overlay_tile(ANIMATION_LAYER, '█'),
+                tile_sprite(ANIMATION_LAYER, '█'),
                 AnimationTile,
                 Name::new("AnimationTile"),
             ));
-            let (column, row) = terminal.idx_xy(idx as u32);
-            if column < map_width && map_rows.contains(&row) {
+            if in_map {
+                commands.spawn((
+                    tile_sprite(FOREGROUND_LAYER, ' '),
+                    ForegroundTile,
+                    Name::new("ForegroundTile"),
+                ));
+                commands.spawn((
+                    tile_sprite(BACKGROUND_LAYER, '█'),
+                    BackgroundTile,
+                    Name::new("BackgroundTile"),
+                ));
                 for lane in 0..2 {
                     commands.spawn((
-                        overlay_tile(PROJECTILE_LAYER, '•'),
+                        tile_sprite(PROJECTILE_LAYER, '•'),
                         ProjectileTile::Flight(lane),
                         Name::new("ProjectileTile"),
                     ));
                 }
                 commands.spawn((
-                    overlay_tile(PROJECTILE_IMPACT_LAYER, '○'),
+                    tile_sprite(PROJECTILE_IMPACT_LAYER, '○'),
                     ProjectileTile::Impact,
                     Name::new("ProjectileImpactTile"),
                 ));
@@ -603,6 +562,7 @@ pub fn render_terminal(
     mut p: ParamSet<(
         Query<(
             &mut Sprite,
+            &mut Visibility,
             &TerminalTile,
             Option<&ForegroundTile>,
             Option<&BackgroundTile>,
@@ -617,20 +577,28 @@ pub fn render_terminal(
 ) {
     trace!("---------- Rendering terminal ----------");
 
-    // Update text of the top sidebar
-    p.p1().single_mut().unwrap().0 = terminal.top_sidebar_text.clone();
+    // Avoid re-running Bevy's text layout when the displayed text hasn't changed.
+    let mut top_sidebar = p.p1();
+    let mut top_text = top_sidebar.single_mut().unwrap();
+    if top_text.0 != terminal.top_sidebar_text {
+        top_text.0.clone_from(&terminal.top_sidebar_text);
+    }
 
     // Update text of the right sidebar child lines
     for (mut text, line) in p.p2().iter_mut() {
-        if line.line_idx < terminal.right_sidebar_text.len() {
-            text.0 = terminal.right_sidebar_text[line.line_idx].clone();
+        if let Some(value) = terminal.right_sidebar_text.get(line.line_idx) {
+            if text.0 != *value {
+                text.0.clone_from(value);
+            }
         }
     }
 
     // Update text of the bottom sidebar child lines
     for (mut text, line) in p.p3().iter_mut() {
-        if line.line_idx < terminal.bottom_sidebar_text.len() {
-            text.0 = terminal.bottom_sidebar_text[line.line_idx].clone();
+        if let Some(value) = terminal.bottom_sidebar_text.get(line.line_idx) {
+            if text.0 != *value {
+                text.0.clone_from(value);
+            }
         }
     }
 
@@ -810,7 +778,9 @@ pub fn render_terminal(
     terminal.highlight_tiles.clear();
 
     let impact_glyph = char_to_cp437('○');
-    for (mut sprite, tile, fg, bg, animation, projectile, mut anchor) in p.p0().iter_mut() {
+    for (mut sprite, mut visibility, tile, fg, bg, animation, projectile, mut anchor) in
+        p.p0().iter_mut()
+    {
         let idx = tile.idx;
         let (glyph, color) = if fg.is_some() {
             let (glyph, color) = terminal.foreground_tiles[idx];
@@ -848,10 +818,26 @@ pub fn render_terminal(
         } else {
             panic!("TerminalTile found that is missing an identification of its render layer");
         };
-        if let Some(ref mut atlas) = sprite.texture_atlas {
-            atlas.index = glyph;
+        // The camera clears to black. Blank glyphs and transparent effects also
+        // don't need to be extracted, sorted, or drawn.
+        let hidden =
+            glyph == space_glyph || color.alpha() == 0.0 || (bg.is_some() && color == Color::BLACK);
+        visibility.set_if_neq(if hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+
+        if sprite.color != color {
+            sprite.color = color;
         }
-        sprite.color = color;
+        if sprite
+            .texture_atlas
+            .as_ref()
+            .is_some_and(|atlas| atlas.index != glyph)
+        {
+            sprite.texture_atlas.as_mut().unwrap().index = glyph;
+        }
     }
 }
 
@@ -980,7 +966,11 @@ pub fn update_sidebars(
 
 #[cfg(test)]
 mod tests {
-    use bevy::asset::AssetPlugin;
+    use bevy::{
+        asset::AssetPlugin,
+        camera::{CameraProjection, RenderTargetInfo},
+        window::{PrimaryWindow, WindowResolution},
+    };
 
     use super::*;
     use crate::{
@@ -990,7 +980,7 @@ mod tests {
         },
         components::rendering::{MainCamera, MouseTooltip},
         geometry::GridRay,
-        systems::{hover_tooltip::map_tooltip, player::init_player},
+        systems::{camera::fit_camera_viewport, hover_tooltip::map_tooltip, player::init_player},
     };
 
     #[test]
@@ -1018,7 +1008,7 @@ mod tests {
             .init_resource::<Time<Real>>()
             .add_systems(Update, render_terminal);
         let world = app.world_mut();
-        world.spawn((Text2d::default(), TopSidebar));
+        let sidebar = world.spawn((Text2d::default(), TopSidebar)).id();
         let lit_tile = world
             .spawn((
                 Sprite::default(),
@@ -1053,6 +1043,18 @@ mod tests {
             .id();
 
         app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(lit_tile),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(unlit_tile),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(lit_animation),
+            Some(&Visibility::Hidden)
+        );
         assert_eq!(
             app.world().get::<Sprite>(lit_tile).unwrap().color,
             starlight
@@ -1091,6 +1093,43 @@ mod tests {
             css::PINK.into()
         );
         assert_eq!(
+            app.world().get::<Visibility>(lit_animation),
+            Some(&Visibility::Inherited)
+        );
+        let world = app.world();
+        let sprite_changed_at = world
+            .entity(lit_tile)
+            .get_ref::<Sprite>()
+            .unwrap()
+            .last_changed();
+        let text_changed_at = world
+            .entity(sidebar)
+            .get_ref::<Text2d>()
+            .unwrap()
+            .last_changed();
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            world.get::<Visibility>(lit_animation),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            world
+                .entity(lit_tile)
+                .get_ref::<Sprite>()
+                .unwrap()
+                .last_changed(),
+            sprite_changed_at
+        );
+        assert_eq!(
+            world
+                .entity(sidebar)
+                .get_ref::<Text2d>()
+                .unwrap()
+                .last_changed(),
+            text_changed_at
+        );
+        assert_eq!(
             app.world().get::<Sprite>(lit_tile).unwrap().color,
             css::BLUE.into()
         );
@@ -1109,14 +1148,27 @@ mod tests {
         let remembered_cell = terminal.xy_idx(x, y);
         let unseen_cell = terminal.xy_idx(x + 1, y);
         let tile_size = terminal.tile_size as f32;
+        let window_size = UVec2::new(3440, 1440);
+        let scale_factor = 2.0;
         let mut window = Window {
-            resolution: (width, height).into(),
+            resolution: WindowResolution::new(window_size.x, window_size.y)
+                .with_scale_factor_override(scale_factor),
             ..default()
         };
+        // A 2560 × 1440 viewport centered on an ultrawide display with HiDPI scaling.
+        let logical_viewport_scale = (1440.0 / height as f32) / scale_factor;
         window.set_cursor_position(Some(Vec2::new(
-            (x as f32 + 0.5) * tile_size,
-            ((terminal.terminal_height - y - 1) as f32 + 0.5) * tile_size,
+            220.0 + (x as f32 + 0.5) * tile_size * logical_viewport_scale,
+            ((terminal.terminal_height - y - 1) as f32 + 0.5) * tile_size * logical_viewport_scale,
         )));
+        let mut camera = Camera::default();
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size: window_size,
+            scale_factor,
+        });
+        let mut projection = OrthographicProjection::default_2d();
+        projection.update(width as f32, height as f32);
+        camera.computed.clip_from_view = projection.get_clip_from_view();
 
         let mut map = Map::new(3, 1);
         map.tiles.copy_from_slice(&[
@@ -1136,10 +1188,15 @@ mod tests {
             .init_asset_loader::<bevy::text::FontLoader>()
             .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(terminal)
-            .add_systems(Update, (map_tooltip, render_terminal).chain());
+            .add_systems(
+                Update,
+                (fit_camera_viewport, map_tooltip, render_terminal).chain(),
+            );
         let world = app.world_mut();
-        world.spawn(window);
-        world.spawn((MainCamera, Camera::default(), GlobalTransform::IDENTITY));
+        let window = world.spawn((window, PrimaryWindow)).id();
+        let camera = world
+            .spawn((MainCamera, camera, GlobalTransform::IDENTITY))
+            .id();
         world.spawn((Text2d::default(), TopSidebar));
         let ship = world
             .spawn((
@@ -1161,6 +1218,14 @@ mod tests {
 
         app.update();
         let world = app.world_mut();
+        let viewport = world
+            .get::<Camera>(camera)
+            .unwrap()
+            .viewport
+            .as_ref()
+            .unwrap();
+        assert_eq!(viewport.physical_size, UVec2::new(2560, 1440));
+        assert_eq!(viewport.physical_position, UVec2::new(440, 0));
         let terminal = world.resource::<Terminal>();
         assert_eq!(
             terminal.foreground_tiles[remembered_cell].0,
@@ -1174,6 +1239,19 @@ mod tests {
         assert_eq!(terminal.background_tiles[unseen_cell].1, Some(Color::BLACK));
         let mut tooltips = world.query_filtered::<&Text2d, With<MouseTooltip>>();
         assert_eq!(tooltips.single(world).unwrap().0, "Pirate");
+
+        let cursor = world.get::<Window>(window).unwrap().cursor_position();
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(200.0, 100.0)));
+        app.update();
+        assert!(tooltips.iter(app.world()).next().is_none());
+        let world = app.world_mut();
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(cursor);
 
         world.resource_mut::<Map>().visible_tiles[1] = false;
         world

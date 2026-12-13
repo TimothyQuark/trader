@@ -22,7 +22,7 @@ use crate::{
     systems::{
         ambush::schedule_graveyard_ambush,
         map::{Map, MapTileType},
-        terminal::GameLog,
+        terminal::{GameLog, Terminal},
         time::GameTime,
     },
     AppState,
@@ -79,6 +79,7 @@ pub fn build_new_map(
     chassis: Res<ShipChassisCatalog>,
     spawn_tables: Res<SpawnCatalog>,
     map_override: Option<Res<MapOverride>>,
+    terminal: Res<Terminal>,
 ) {
     // First, delete all entities that do not carry over to new levels
     for entity in d_query.iter() {
@@ -105,9 +106,10 @@ pub fn build_new_map(
     } else {
         MapKind::EmptySpace
     };
+    let (width, height) = terminal.map_view_size();
     let mut result: Box<dyn MapBuilder> = match kind {
-        MapKind::EmptySpace => Box::new(EmptySpaceBuilder::new(new_depth)),
-        MapKind::Graveyard => Box::new(GraveyardBuilder::new(new_depth)),
+        MapKind::EmptySpace => Box::new(EmptySpaceBuilder::new(new_depth, width, height)),
+        MapKind::Graveyard => Box::new(GraveyardBuilder::new(new_depth, width, height)),
     };
     result.build_map();
 
@@ -246,6 +248,7 @@ mod tests {
             .insert_resource(test_faction_catalog())
             .init_resource::<RunProgress>()
             .init_resource::<GameLog>()
+            .init_resource::<Terminal>()
             .insert_resource(GameTime { tick: 0 })
             .insert_resource(MapOverride(MapKind::Graveyard))
             .insert_state(AppState::NewGame);
@@ -412,6 +415,7 @@ mod tests {
         assert_eq!(app.world().resource::<RunProgress>().depth, 1);
         assert!(app.world().contains_resource::<MapOverride>());
         let first_map = app.world().resource::<Map>();
+        assert_eq!((first_map.width, first_map.height), (80, 40));
         assert!(first_map
             .tiles
             .iter()
@@ -426,6 +430,7 @@ mod tests {
             assert!(world.contains_resource::<MapOverride>());
             let position = world.get::<Position>(player).unwrap();
             let map = world.resource::<Map>();
+            assert_eq!((map.width, map.height), (80, 40));
             assert!(map.visible_tiles[map.xy_idx(position.x, position.y)]);
             assert_eq!(map.revealed_tiles, map.visible_tiles);
             let ambush = world
@@ -437,7 +442,7 @@ mod tests {
             }
             assert_eq!(
                 world.get::<Position>(player),
-                Some(&Position { x: 1, y: 12 })
+                Some(&Position { x: 1, y: 20 })
             );
             assert!(!world
                 .resource::<Map>()

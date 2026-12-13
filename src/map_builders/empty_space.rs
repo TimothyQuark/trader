@@ -72,9 +72,9 @@ impl MapBuilder for EmptySpaceBuilder {
 }
 
 impl EmptySpaceBuilder {
-    pub(super) fn new(new_depth: i32) -> Self {
+    pub(super) fn new(new_depth: i32, width: u32, height: u32) -> Self {
         EmptySpaceBuilder {
-            map: Map::new(40, 24),
+            map: Map::new(width, height),
             starting_position: Position { x: 0, y: 0 },
             depth: new_depth,
             room: Rect::new(0, 0, 1, 1),
@@ -238,7 +238,7 @@ mod tests {
     fn generated_systems_keep_stars_and_planets_around_the_map_center() {
         for star_count in 1..=3 {
             for seed in 0..32 {
-                let mut builder = EmptySpaceBuilder::new(1);
+                let mut builder = EmptySpaceBuilder::new(1, 80, 40);
                 let mut rng = StdRng::seed_from_u64(seed);
                 builder.build(&mut rng, star_count);
                 let map = builder.get_map();

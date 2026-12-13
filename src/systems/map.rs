@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
+use super::terminal::Terminal;
 use crate::components::{
     map::{Position, VisionRange},
     ships::Player,
@@ -51,27 +52,6 @@ pub struct Map {
 
     // Each tile has a vec of entities that are ontop of it (can stack non ship entities)
     pub tile_content: Vec<Vec<Entity>>,
-}
-
-impl Default for Map {
-    /// Creates a 40-by-24 placeholder map for startup.
-    fn default() -> Self {
-        warn!("Default map initialized (still need to add as a resource)");
-        let width: u32 = 40;
-        let height: u32 = 24;
-
-        // Placeholder tiles so it is obvious this should not be used
-        Self {
-            tiles: vec![MapTileType::Placeholder; (width * height) as usize],
-            width,
-            height,
-            revealed_tiles: vec![false; (width * height) as usize],
-            visible_tiles: vec![false; (width * height) as usize],
-            blocked_tiles: vec![true; (width * height) as usize],
-            starlight: vec![Vec3::ZERO; (width * height) as usize],
-            tile_content: vec![Vec::new(); (width * height) as usize],
-        }
-    }
 }
 
 impl Map {
@@ -196,9 +176,12 @@ fn star_light_tint(temperature: u32) -> Vec3 {
     }
 }
 
-/// System that initializes a default map on app start
-pub fn init_map(mut commands: Commands) {
-    let map = Map::default();
+/// Installs a placeholder map until the player starts a run.
+pub fn init_map(mut commands: Commands, terminal: Res<Terminal>) {
+    debug!("---------- Initializing the map ----------");
+    let (width, height) = terminal.map_view_size();
+    let mut map = Map::new(width, height);
+    map.tiles.fill(MapTileType::Placeholder);
     commands.insert_resource(map);
 }
 
