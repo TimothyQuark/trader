@@ -1,4 +1,4 @@
-//! Gives ready pursuers a turn to approach or attack a reachable hostile ship.
+//! Gives ready pursuers a turn to approach or attack a reachable hostile ship in sensor range.
 
 use bevy::prelude::*;
 use pathfinding::prelude::astar;
@@ -8,7 +8,7 @@ use crate::{
     catalog::faction_catalog::FactionCatalog,
     components::{
         combat::WantsToMelee,
-        map::{BlockTile, Position},
+        map::{BlockTile, Position, VisionRange},
         ships::{Faction, Player, Ship, ShipAi, ShipStats},
         timers::WaitTimer,
     },
@@ -17,22 +17,24 @@ use crate::{
 
 const MELEE_RANGE: u32 = 1;
 
-/// Picks a reachable hostile for each ready pursuer, then moves or queues melee.
+/// Picks a reachable hostile within each ready pursuer's vision range.
 pub fn pirate_ai(
     mut commands: Commands,
     map: Res<Map>,
     factions: Res<FactionCatalog>,
     mut next_state: ResMut<NextState<AppState>>,
     mut ships: Query<(Entity, &mut Position, &ShipStats, &Faction, Has<Player>), With<Ship>>,
-    mut pursuers: Query<(Entity, &mut WaitTimer, &ShipAi), Without<Player>>,
+    mut pursuers: Query<(Entity, &mut WaitTimer, &ShipAi, &VisionRange), Without<Player>>,
     other_blockers: Query<&Position, (With<BlockTile>, Without<Ship>)>,
 ) {
+    trace!("---------- Running pirate AI ----------");
+
     let mut ready: Vec<_> = pursuers
         .iter()
-        .filter(|(_, wait, ai)| wait.turns == 0 && **ai == ShipAi::PursueHostiles)
-        .map(|(entity, _, _)| entity)
+        .filter(|(_, wait, ai, _)| wait.turns == 0 && **ai == ShipAi::PursueHostiles)
+        .map(|(entity, _, _, range)| (entity, *range))
         .collect();
-    ready.sort_unstable_by_key(|entity| entity.index());
+    ready.sort_unstable_by_key(|(entity, _)| entity.index());
 
     // Use current entity positions, including ships without BlockTile. As each ship moves,
     // later pursuers will see the new position and can use the space it vacated.
@@ -45,7 +47,7 @@ pub fn pirate_ai(
         occupied[map.xy_idx(position.x, position.y)] += 1;
     }
 
-    for entity in ready {
+    for (entity, range) in ready {
         let Ok((_, position, stats, faction, _)) = ships.get(entity) else {
             continue;
         };
@@ -53,16 +55,17 @@ pub fn pirate_ai(
             continue;
         }
 
-        let hostiles =
-            ships
-                .iter()
-                .filter_map(|(target, position, stats, target_faction, is_player)| {
-                    (target != entity
-                        && stats.curr_health > 0
-                        && factions.is_hostile(&faction.0, &target_faction.0))
-                    .then_some((target, position, is_player))
-                });
-        let Some((target, path)) = nearest_reachable_hostile(&map, &occupied, position, hostiles)
+        let visible_hostiles = ships.iter().filter_map(
+            |(target, target_position, stats, target_faction, is_player)| {
+                (target != entity
+                    && stats.curr_health > 0
+                    && range.contains(position, target_position)
+                    && factions.is_hostile(&faction.0, &target_faction.0))
+                .then_some((target, target_position, is_player))
+            },
+        );
+        let Some((target, path)) =
+            nearest_reachable_hostile(&map, &occupied, position, visible_hostiles)
         else {
             continue;
         };
@@ -79,7 +82,7 @@ pub fn pirate_ai(
         );
 
         let (_, mut position, stats, _, _) = ships.get_mut(entity).unwrap();
-        let (_, mut wait, _) = pursuers.get_mut(entity).unwrap();
+        let (_, mut wait, _, _) = pursuers.get_mut(entity).unwrap();
         if let Some(step) = path.get(1) {
             occupied[map.xy_idx(position.x, position.y)] -= 1;
             occupied[map.xy_idx(step.x, step.y)] += 1;
@@ -184,6 +187,88 @@ mod tests {
                 WaitTimer { turns: 0 },
             ))
             .id()
+    }
+
+    #[test]
+    fn pirate_pursues_at_the_circle_boundary_and_stops_when_the_target_leaves() {
+        let mut map = Map::new(8, 8);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let start = Position { x: 1, y: 1 };
+        let pirate = ship(&mut app, 1, 1, "pirates", ShipAi::PursueHostiles);
+        let target = ship(&mut app, 5, 5, "player", ShipAi::Passive);
+        app.world_mut()
+            .entity_mut(pirate)
+            .insert(VisionRange { radius: 5 });
+
+        // Four tiles away on each axis is outside the circle.
+        app.update();
+        assert_eq!(app.world().get::<Position>(pirate).unwrap(), &start);
+        assert_eq!(app.world().get::<WaitTimer>(pirate).unwrap().turns, 0);
+
+        // The target moves onto the circle at an offset of (3, 4).
+        *app.world_mut().get_mut::<Position>(target).unwrap() = Position { x: 4, y: 5 };
+        app.update();
+        let pursued = Position { x: 2, y: 2 };
+        assert_eq!(app.world().get::<Position>(pirate).unwrap(), &pursued);
+
+        let world = app.world_mut();
+        *world.get_mut::<Position>(target).unwrap() = Position { x: 7, y: 7 };
+        world.get_mut::<WaitTimer>(pirate).unwrap().turns = 0;
+        app.update();
+        assert_eq!(app.world().get::<Position>(pirate).unwrap(), &pursued);
+        assert_eq!(app.world().get::<WaitTimer>(pirate).unwrap().turns, 0);
+    }
+
+    #[test]
+    fn pirate_ignores_out_of_range_targets_when_ranking_paths() {
+        let mut map = Map::new(6, 6);
+        map.tiles.fill(MapTileType::Space);
+        let mut app = ai_app(map);
+        let pirate = ship(&mut app, 1, 1, "pirates", ShipAi::PursueHostiles);
+        app.world_mut()
+            .entity_mut(pirate)
+            .insert(VisionRange { radius: 3 });
+        let player = ship(&mut app, 4, 2, "player", ShipAi::Passive);
+        app.world_mut().entity_mut(player).insert(Player);
+        let satellite = ship(&mut app, 1, 4, "neutral", ShipAi::Passive);
+        app.world_mut()
+            .entity_mut(satellite)
+            .remove::<VisionRange>();
+
+        app.update();
+
+        // Both targets are equally close by movement cost. The player would
+        // normally win the tie, but only the satellite is within sensor range.
+        assert_eq!(
+            app.world().get::<Position>(pirate).unwrap(),
+            &Position { x: 1, y: 2 }
+        );
+    }
+
+    #[test]
+    fn walls_do_not_block_detection_but_can_prevent_pursuit() {
+        for gap in [false, true] {
+            let mut map = Map::new(5, 5);
+            map.tiles.fill(MapTileType::Space);
+            let wall_height = map.height - u32::from(gap);
+            for y in 0..wall_height {
+                let wall = map.xy_idx(2, y as i32);
+                map.tiles[wall] = MapTileType::Wall;
+            }
+            let mut app = ai_app(map);
+            let start = Position { x: 1, y: 1 };
+            let pirate = ship(&mut app, 1, 1, "pirates", ShipAi::PursueHostiles);
+            app.world_mut()
+                .entity_mut(pirate)
+                .insert(VisionRange { radius: 2 });
+            ship(&mut app, 3, 1, "player", ShipAi::Passive);
+
+            app.update();
+
+            assert_eq!(app.world().get::<Position>(pirate).unwrap() != &start, gap);
+            assert!(app.world().get::<WantsToMelee>(pirate).is_none());
+        }
     }
 
     #[test]

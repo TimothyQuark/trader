@@ -144,7 +144,7 @@ def build_diagram() -> Digraph:
                 "RunAI",
                 "map_indexing → update_player_visibility\n"
                 "then pirate_ai → map_indexing\n"
-                "Nearest reachable hostile\n"
+                "Nearest reachable hostile within vision range\n"
                 "Target ties prefer player\n"
                 "Equal routes favor the more direct first step",
             ),
