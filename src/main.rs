@@ -14,7 +14,7 @@ https://github.com/rust-lang/rust/issues/67159#issuecomment-987882771 (possible 
 https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-using-cfg-in-rust
  */
 
-// use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
+use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
 use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
 // use bevy_inspector_egui::prelude::*;
@@ -237,6 +237,11 @@ fn main() -> AppExit {
                     ..default()
                 }),
         )
+        // .add_plugins((
+        //     // Check FPS with RUST_LOG=bevy_diagnostic=info cargo run
+        //     FrameTimeDiagnosticsPlugin::default(),
+        //     LogDiagnosticsPlugin::default(),
+        // ))
         // Resources
         .insert_resource(ClearColor(Color::BLACK)) // App bg color.
         .insert_resource(terminal)
