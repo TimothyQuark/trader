@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use bevy::{input::keyboard::Key, prelude::*};
 
+use super::{terminal::GameLog, time::GameTime};
 use crate::{
     catalog::item_catalog::{ItemCatalog, ItemId},
     components::{
@@ -446,6 +447,8 @@ pub fn inventory_menu_input(
         (With<Debris>, Without<Player>),
     >,
     mut player: Single<(&Position, &mut Inventory, &mut WaitTimer), With<Player>>,
+    time: Res<GameTime>,
+    mut log: ResMut<GameLog>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
@@ -494,6 +497,16 @@ pub fn inventory_menu_input(
                         next_state.set(AppState::AwaitingInput);
                     }
                     Ok(units) => {
+                        let mut picked_up = draft.selected.iter().filter(|&(_, &qty)| qty > 0);
+                        let message = match (picked_up.next(), picked_up.next()) {
+                            (Some((item, &qty)), None) => {
+                                let name = items.definition(item.as_str()).name_for(qty);
+                                format!("You have picked up {qty}x {name}")
+                            }
+                            _ => "You have picked up items".to_owned(),
+                        };
+                        log.new_log(message, time.tick);
+
                         if stock.stacks().is_empty() {
                             info!("Picked up {:?}", &draft.selected);
 
@@ -1087,6 +1100,7 @@ mod tests {
             app.world().resource::<State<AppState>>().get(),
             &AppState::AwaitingInput
         );
+        let initial_log = app.world().resource::<GameLog>().entries().to_vec();
         app.world_mut().get_mut::<Position>(wreck).unwrap().x = 0;
         tap(&mut app, KeyCode::KeyG);
         tap_character(&mut app, "<"); // Already at zero.
@@ -1149,6 +1163,28 @@ mod tests {
                 world.resource::<GameTime>().tick
             ),
             (50, 0, 7)
+        );
+        assert_eq!(world.resource::<GameLog>().entries(), initial_log);
+    }
+
+    #[test]
+    fn pickup_logs_one_generic_message_for_multiple_stacks() {
+        let mut app = menu_app();
+        let mut stock = Inventory::default();
+        stock.add(REPAIR_KIT_ID, 1);
+        stock.add(SCRAP, 1);
+        app.world_mut()
+            .spawn((Debris, Position { x: 0, y: 0 }, stock));
+
+        tap(&mut app, KeyCode::KeyG);
+        tap_character(&mut app, ">");
+        tap(&mut app, KeyCode::ArrowDown);
+        tap_character(&mut app, ">");
+        tap(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.world().resource::<GameLog>().entries(),
+            ["Turn     7:  You have picked up items"]
         );
     }
 
@@ -1279,6 +1315,7 @@ mod tests {
             5
         );
         assert_eq!(world.get::<WaitTimer>(player).unwrap().turns, 0);
+        assert!(world.resource::<GameLog>().entries().is_empty());
 
         tap_character(&mut app, "<");
         app.world_mut()
@@ -1302,6 +1339,10 @@ mod tests {
             2
         );
         assert_eq!(world.get::<GameName>(pile).unwrap().name, "Debris");
+        assert_eq!(
+            world.resource::<GameLog>().entries(),
+            ["Turn     7:  You have picked up 3x Scrap"]
+        );
         advance_to_player_turn(&mut app);
         assert_eq!(app.world().resource::<GameTime>().tick, 10);
         assert_eq!(
