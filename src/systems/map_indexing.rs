@@ -4,12 +4,15 @@
 use bevy::prelude::*;
 
 use super::map::Map;
-use crate::components::map::{BlockTile, Position};
+use crate::components::{
+    combat::Projectile,
+    map::{BlockTile, Position},
+};
 
 /// Refreshes tile occupancy and blockers at turn phase boundaries.
 pub fn map_indexing(
     mut map: ResMut<Map>,
-    mut query: Query<(Entity, &Position, Option<&BlockTile>), With<Position>>,
+    mut query: Query<(Entity, &Position, Option<&BlockTile>), Without<Projectile>>,
 ) {
     debug!("---------- Map indexing running ----------");
 

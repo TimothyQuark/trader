@@ -14,7 +14,7 @@ https://github.com/rust-lang/rust/issues/67159#issuecomment-987882771 (possible 
 https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-using-cfg-in-rust
  */
 
-use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
+// use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
 use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
 // use bevy_inspector_egui::prelude::*;
@@ -28,6 +28,7 @@ use crate::{
         ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
         spawn::{SpawnCatalog, SpawnContext, SPAWN_SHIPS_PATH, SPAWN_TABLES_PATH},
     },
+    components::combat::PendingHits,
     map_builders::{build_new_map, configure_map_override},
     resources::RunProgress,
     systems::{
@@ -44,7 +45,8 @@ use crate::{
         melee::melee_combat_system,
         pirate_ai::pirate_ai,
         player::init_player,
-        regen::regen_health,
+        ranged::{advance_projectiles, update_autofire},
+        regen::{regen_health, regen_shields},
         terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
         time::{increment_time, GameTime},
     },
@@ -128,6 +130,7 @@ fn register_menu_systems(app: &mut App) {
 }
 
 fn register_turn_systems(app: &mut App) {
+    app.init_resource::<PendingHits>();
     app.add_systems(
         OnEnter(AppState::NewGame),
         (build_new_map, map_indexing, update_player_visibility).chain(),
@@ -154,13 +157,19 @@ fn register_turn_systems(app: &mut App) {
         )
             .chain(),
     )
-    .add_systems(OnEnter(AppState::RunCombat), melee_combat_system)
+    .add_systems(
+        OnEnter(AppState::RunCombat),
+        (advance_projectiles, update_autofire, melee_combat_system).chain(),
+    )
     .add_systems(OnEnter(AppState::RunDamage), damage_system)
     .add_systems(
         OnEnter(AppState::DeleteDead),
         (delete_the_dead, map_indexing).chain(),
     )
-    .add_systems(OnEnter(AppState::RunTimers), regen_health);
+    .add_systems(
+        OnEnter(AppState::RunTimers),
+        (regen_shields, regen_health).chain(),
+    );
 }
 
 fn main() -> AppExit {

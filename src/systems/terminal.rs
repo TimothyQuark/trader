@@ -27,7 +27,8 @@ use crate::{
 const BACKGROUND_LAYER: f32 = 1.0;
 const FOREGROUND_LAYER: f32 = 2.0;
 pub const TEXT_LAYER: f32 = 3.0; // Use in other systems, kept here for organization
-const REMEMBERED_BRIGHTNESS: f32 = 0.25;
+
+const REMEMBERED_BRIGHTNESS: f32 = 0.25; // Dim remembered but not visible tiles (remaining % of original brightness)
 
 /// Resource that holds log entries of the game, which are printed to the bottom of the screen
 #[derive(Resource, Default)]

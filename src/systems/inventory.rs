@@ -613,7 +613,9 @@ mod tests {
             item_catalog::{test_item_catalog, REPAIR_KIT_ID},
             ship_chassis::test_catalog,
         },
-        components::{common::GameName, rendering::Renderable, ships::ShipStats},
+        components::{
+            combat::PendingHits, common::GameName, rendering::Renderable, ships::ShipStats,
+        },
         spawner::{spawn_debris, spawn_wreck},
         systems::{
             damage_system::{damage_system, delete_the_dead},
@@ -622,7 +624,8 @@ mod tests {
             melee::melee_combat_system,
             pirate_ai::pirate_ai,
             player::init_player,
-            regen::regen_health,
+            ranged::{advance_projectiles, update_autofire},
+            regen::{regen_health, regen_shields},
             terminal::GameLog,
             time::{increment_time, GameTime},
         },
@@ -647,6 +650,7 @@ mod tests {
             .insert_resource(test_faction_catalog())
             .insert_resource(GameTime { tick: 7 })
             .init_resource::<GameLog>()
+            .init_resource::<PendingHits>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<Key>>()
             .insert_state(AppState::AwaitingInput)
@@ -654,14 +658,21 @@ mod tests {
             .add_systems(Update, pirate_ai.run_if(in_state(AppState::RunAI)))
             .add_systems(
                 Update,
-                melee_combat_system.run_if(in_state(AppState::RunCombat)),
+                (advance_projectiles, update_autofire, melee_combat_system)
+                    .chain()
+                    .run_if(in_state(AppState::RunCombat)),
             )
             .add_systems(Update, damage_system.run_if(in_state(AppState::RunDamage)))
             .add_systems(
                 Update,
                 delete_the_dead.run_if(in_state(AppState::DeleteDead)),
             )
-            .add_systems(Update, regen_health.run_if(in_state(AppState::RunTimers)))
+            .add_systems(
+                Update,
+                (regen_shields, regen_health)
+                    .chain()
+                    .run_if(in_state(AppState::RunTimers)),
+            )
             .add_systems(
                 Update,
                 player_input.run_if(in_state(AppState::AwaitingInput)),

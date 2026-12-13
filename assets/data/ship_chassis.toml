@@ -13,8 +13,10 @@ max_shields = 5
 shield_regen = 1
 melee_speed = 2
 melee_dmg = 4
-ranged_speed = 5
-ranged_dmg = 1
+ranged_speed = 5 # Charge time in game ticks.
+ranged_dmg = 2
+ranged_range = 8 # Tiles; omitted or zero leaves the chassis unarmed.
+projectile_tiles_per_tick = 4
 
 [[chassis]]
 id = "chassis_pirate_small"
@@ -31,10 +33,11 @@ max_shields = 4
 shield_regen = 0
 melee_speed = 4
 melee_dmg = 1
-ranged_speed = 20
-ranged_dmg = 1
+ranged_speed = 8
+ranged_dmg = 4
+ranged_range = 8
+projectile_tiles_per_tick = 2
 
-# Currently the same stats as the small pirate, but independently tunable.
 [[chassis]]
 id = "chassis_pirate_big"
 cargo_capacity = 50

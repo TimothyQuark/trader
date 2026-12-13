@@ -60,6 +60,8 @@ impl ChassisDefinition {
                 melee_dmg: stats.melee_dmg,
                 ranged_speed: stats.ranged_speed,
                 ranged_dmg: stats.ranged_dmg,
+                ranged_range: stats.ranged_range,
+                projectile_tiles_per_tick: stats.projectile_tiles_per_tick,
             },
             Inventory::with_capacity(self.cargo_capacity),
             VisionRange {
@@ -84,6 +86,10 @@ pub struct ChassisStats {
     pub melee_dmg: u32,
     pub ranged_speed: u64,
     pub ranged_dmg: u32,
+    #[serde(default)]
+    pub ranged_range: u32,
+    #[serde(default)]
+    pub projectile_tiles_per_tick: u32,
 }
 
 /// Lookup table of validated chassis definitions, keyed by chassis ID.
@@ -133,6 +139,18 @@ impl Catalog for ShipChassisCatalog {
                     "chassis {id:?}: stats.max_shields must not be negative (got {})",
                     definition.stats.max_shields
                 ));
+            }
+            if definition.stats.ranged_range > 0 {
+                if definition.stats.ranged_speed == 0 {
+                    problems.push(format!(
+                        "chassis {id:?}: stats.ranged_speed must be positive for an armed chassis"
+                    ));
+                }
+                if definition.stats.projectile_tiles_per_tick == 0 {
+                    problems.push(format!(
+                        "chassis {id:?}: stats.projectile_tiles_per_tick must be positive for an armed chassis"
+                    ));
+                }
             }
 
             match chassis.entry(definition.id.clone()) {
@@ -215,7 +233,19 @@ mod tests {
     fn shipped_ship_chassis_catalog_is_valid() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP_CHASSIS_PATH);
         let catalog = ShipChassisCatalog::load(&path).unwrap_or_else(|error| panic!("{error}"));
-        assert!(catalog.get(INITIAL_PLAYER_CHASSIS).is_some());
+        let (_, player, _, _) = catalog
+            .get(INITIAL_PLAYER_CHASSIS)
+            .unwrap()
+            .spawn_components();
+        let (_, pirate, _, _) = catalog
+            .get(SMALL_PIRATE_CHASSIS)
+            .unwrap()
+            .spawn_components();
+        assert!(player.ranged_range > 0);
+        assert!(pirate.ranged_range > 0);
+        assert!(pirate.projectile_tiles_per_tick > 0);
+        assert!(player.projectile_tiles_per_tick > pirate.projectile_tiles_per_tick);
+        assert!(player.ranged_dmg < pirate.ranged_dmg);
     }
 
     #[test]
@@ -224,6 +254,9 @@ mod tests {
         let extra = catalog.get("test_chassis").unwrap();
         assert_eq!(extra.cargo_capacity, 75);
         assert_eq!(extra.stats.max_shields, 0);
+        let (_, stats, _, _) = extra.spawn_components();
+        assert_eq!(stats.ranged_range, 0);
+        assert_eq!(stats.projectile_tiles_per_tick, 0);
     }
 
     #[test]
@@ -257,7 +290,8 @@ mod tests {
     fn ship_chassis_catalog_reports_multiple_invalid_entries() {
         let invalid_stats = ENTRY
             .replace("max_health = 3", "max_health = 0")
-            .replace("max_shields = 0", "max_shields = -1");
+            .replace("max_shields = 0", "max_shields = -1")
+            .replace("ranged_speed = 20", "ranged_speed = 0\nranged_range = 8");
         let blank_id = ENTRY.replace("test_chassis", " ");
         let padded_id = ENTRY.replace("test_chassis", " test_chassis ");
         let contents = format!("{ENTRY}\n{invalid_stats}\n{blank_id}\n{padded_id}");
@@ -267,6 +301,8 @@ mod tests {
             "duplicate chassis ID \"test_chassis\"",
             "chassis \"test_chassis\": stats.max_health",
             "chassis \"test_chassis\": stats.max_shields",
+            "chassis \"test_chassis\": stats.ranged_speed",
+            "chassis \"test_chassis\": stats.projectile_tiles_per_tick",
             "chassis entry 3 has an empty ID",
             "has surrounding whitespace",
             "missing required chassis \"chassis_init_player\"",

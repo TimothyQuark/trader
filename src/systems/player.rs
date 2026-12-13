@@ -13,7 +13,7 @@ use crate::{
         map::Position,
         rendering::Renderable,
         ships::{Faction, Player, Ship},
-        timers::{HealthTimer, WaitTimer},
+        timers::{HealthTimer, ShieldTimer, WaitTimer},
     },
 };
 
@@ -52,6 +52,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
         })
         .insert(Position { x: 0, y: 0 })
         .insert(HealthTimer { turns: 0 })
+        .insert(ShieldTimer::default())
         .insert((chassis, stats, cargo, vision_range))
         .id();
 

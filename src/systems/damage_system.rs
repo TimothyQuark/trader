@@ -6,40 +6,65 @@ use rand::{rngs::StdRng, SeedableRng};
 use super::{terminal::GameLog, time::GameTime};
 use crate::{
     components::{
-        combat::SufferDamage,
+        combat::{HitKind, PendingHits},
         common::GameName,
         inventory::Inventory,
         map::Position,
         ships::{Player, Ship, ShipStats},
+        timers::ShieldTimer,
     },
     spawner::spawn_debris,
     AppState,
 };
 
-/// Subtracts pending damage from health and advances to death processing.
+const SHIELD_RECHARGE_DELAY_TICKS: u64 = 10;
+
+/// Resolves each hit against shields or hull, then advances to death processing.
 pub fn damage_system(
-    mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,
-    mut query: Query<(Entity, &mut ShipStats, &SufferDamage)>,
+    mut hits: ResMut<PendingHits>,
+    time: Res<GameTime>,
+    mut ships: Query<(&mut ShipStats, Option<&mut ShieldTimer>), With<Ship>>,
 ) {
     debug!("---------- Damage System running! ----------");
 
-    for (entity, mut ship_stats, suffer) in query.iter_mut() {
+    for hit in hits.drain() {
+        if hit.damage == 0 {
+            continue;
+        }
+        let Ok((mut ship_stats, shield_timer)) = ships.get_mut(hit.target) else {
+            continue;
+        };
+
+        if let Some(mut timer) = shield_timer {
+            timer.next_recharge_tick = time.tick.saturating_add(SHIELD_RECHARGE_DELAY_TICKS);
+        }
+
+        if hit.kind == HitKind::Ranged && ship_stats.curr_shields > 0 {
+            let old_shields = ship_stats.curr_shields;
+            ship_stats.curr_shields = old_shields.saturating_sub_unsigned(hit.damage).max(0);
+            info!(
+                "Entity {} shields: {} -> {}",
+                hit.target.index(),
+                old_shields,
+                ship_stats.curr_shields
+            );
+            // A shield that was up absorbs the whole hit, even when it breaks.
+            continue;
+        }
+
         let old_health = ship_stats.curr_health;
-        ship_stats.curr_health -= suffer.sum_dmg() as i32;
+        ship_stats.curr_health = old_health.saturating_sub_unsigned(hit.damage);
 
         info!(
             "Entity {} has taken {} damage ({}/{}) -> ({}/{})",
-            entity.index(),
-            suffer.sum_dmg(),
+            hit.target.index(),
+            hit.damage,
             old_health,
             ship_stats.max_health,
             ship_stats.curr_health,
             ship_stats.max_health
         );
-
-        // Entity has now taken damage, remove component
-        commands.entity(entity).remove::<SufferDamage>();
     }
 
     // Transition to next state, DeleteDead
@@ -103,4 +128,205 @@ pub fn delete_the_dead(
 
     // Transition to next state, IncrementTime
     next_state.set(AppState::RunTimers);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::ship_chassis::{test_catalog, INITIAL_PLAYER_CHASSIS},
+        components::{
+            combat::{PendingHit, WantsToMelee},
+            timers::HealthTimer,
+        },
+        systems::{
+            melee::melee_combat_system,
+            regen::{regen_health, regen_shields},
+        },
+    };
+
+    fn combat_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<PendingHits>()
+            .init_resource::<NextState<AppState>>()
+            .init_resource::<GameLog>()
+            .insert_resource(GameTime { tick: 20 })
+            .add_systems(
+                Update,
+                (
+                    melee_combat_system,
+                    damage_system,
+                    regen_shields,
+                    regen_health,
+                )
+                    .chain(),
+            );
+        app
+    }
+
+    fn spawn_ship(world: &mut World) -> Entity {
+        let (_, mut stats, _, _) = test_catalog(1000)
+            .get(INITIAL_PLAYER_CHASSIS)
+            .unwrap()
+            .spawn_components();
+        stats.curr_shields = 1;
+        stats.armor = 2;
+        stats.melee_dmg = 5;
+        world
+            .spawn((
+                Ship,
+                stats,
+                ShieldTimer::default(),
+                GameName {
+                    name: "Test ship".to_owned(),
+                    l_name: None,
+                },
+            ))
+            .id()
+    }
+
+    #[test]
+    fn ranged_hits_break_shields_without_spillover_then_damage_hull_in_order() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let single_hit_target = spawn_ship(world);
+        let two_hit_target = spawn_ship(world);
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let (first, second) = (first.min(second), first.max(second));
+        let mut hits = world.resource_mut::<PendingHits>();
+        // Queue the later hit first to verify the result is independent of enqueue order.
+        for (source, target, damage) in [
+            (second, two_hit_target, 4),
+            (first, single_hit_target, 100),
+            (first, two_hit_target, 100),
+        ] {
+            hits.push(PendingHit {
+                source,
+                target,
+                kind: HitKind::Ranged,
+                damage,
+            });
+        }
+
+        app.update();
+
+        let single = app.world().get::<ShipStats>(single_hit_target).unwrap();
+        assert_eq!(single.curr_shields, 0);
+        assert_eq!(single.curr_health, single.max_health);
+        let double = app.world().get::<ShipStats>(two_hit_target).unwrap();
+        assert_eq!(double.curr_shields, 0);
+        assert_eq!(double.curr_health, double.max_health - 4);
+    }
+
+    #[test]
+    fn simultaneous_melee_hits_each_apply_armor_and_bypass_shields() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let target = spawn_ship(world);
+        for _ in 0..2 {
+            let attacker = spawn_ship(world);
+            world.entity_mut(attacker).insert(WantsToMelee { target });
+        }
+
+        // An idle update should not apply the same hits again.
+        app.update();
+        app.update();
+
+        let stats = app.world().get::<ShipStats>(target).unwrap();
+        assert_eq!(stats.curr_shields, 1);
+        assert_eq!(stats.curr_health, stats.max_health - 6);
+        assert_eq!(
+            app.world()
+                .get::<ShieldTimer>(target)
+                .unwrap()
+                .next_recharge_tick,
+            30
+        );
+    }
+
+    #[test]
+    fn shield_recharge_starts_after_ten_ticks_and_then_uses_the_chassis_interval() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let target = spawn_ship(world);
+        let source = world.spawn_empty().id();
+        {
+            let mut stats = world.get_mut::<ShipStats>(target).unwrap();
+            stats.shield_regen = 15;
+            stats.max_shields = 2;
+        }
+        world.resource_mut::<PendingHits>().push(PendingHit {
+            source,
+            target,
+            kind: HitKind::Ranged,
+            damage: 1,
+        });
+
+        for (tick, expected_shields) in [(20, 0), (29, 0), (30, 1), (44, 1), (45, 2), (60, 2)] {
+            app.world_mut().resource_mut::<GameTime>().tick = tick;
+            app.update();
+            assert_eq!(
+                app.world().get::<ShipStats>(target).unwrap().curr_shields,
+                expected_shields,
+                "at tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn hull_damage_on_the_recharge_tick_postpones_recharge() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let target = spawn_ship(world);
+        let source = world.spawn_empty().id();
+        world.get_mut::<ShipStats>(target).unwrap().shield_regen = 3;
+
+        for tick in [20, 30] {
+            let world = app.world_mut();
+            world.resource_mut::<GameTime>().tick = tick;
+            world.resource_mut::<PendingHits>().push(PendingHit {
+                source,
+                target,
+                kind: HitKind::Ranged,
+                damage: 1,
+            });
+            app.update();
+            assert_eq!(
+                app.world().get::<ShipStats>(target).unwrap().curr_shields,
+                0
+            );
+        }
+
+        for (tick, expected_shields) in [(39, 0), (40, 1), (42, 1), (43, 2)] {
+            app.world_mut().resource_mut::<GameTime>().tick = tick;
+            app.update();
+            assert_eq!(
+                app.world().get::<ShipStats>(target).unwrap().curr_shields,
+                expected_shields,
+                "at tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_regen_disables_passive_shield_and_hull_recovery() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let target = spawn_ship(world);
+        world.entity_mut(target).insert(HealthTimer { turns: 0 });
+        {
+            let mut stats = world.get_mut::<ShipStats>(target).unwrap();
+            stats.curr_shields = 0;
+            stats.curr_health -= 1;
+            stats.shield_regen = 0;
+            stats.health_regen = 0;
+        }
+
+        app.update();
+
+        let stats = app.world().get::<ShipStats>(target).unwrap();
+        assert_eq!(stats.curr_shields, 0);
+        assert_eq!(stats.curr_health, stats.max_health - 1);
+    }
 }

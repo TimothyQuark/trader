@@ -11,7 +11,7 @@ use rand::RngExt;
 use self::{empty_space::EmptySpaceBuilder, graveyard::GraveyardBuilder};
 use crate::{
     catalog::{item_catalog::ItemCatalog, ship_chassis::ShipChassisCatalog, spawn::SpawnCatalog},
-    components::{common::DeleteOnNewLevel, map::Position, ships::Player},
+    components::{combat::RangedCharge, common::DeleteOnNewLevel, map::Position, ships::Player},
     resources::RunProgress,
     systems::{
         ambush::schedule_graveyard_ambush,
@@ -64,7 +64,7 @@ pub fn build_new_map(
     mut commands: Commands,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
-    mut player_query: Query<&mut Position, With<Player>>,
+    mut player_query: Query<(Entity, &mut Position), With<Player>>,
     d_query: Query<Entity, With<DeleteOnNewLevel>>, // Entities to delete
     mut progress: ResMut<RunProgress>,
     game_time: Res<GameTime>,
@@ -125,7 +125,9 @@ pub fn build_new_map(
     commands.insert_resource(new_map);
 
     // Move the player to starting XY position
-    *player_query.single_mut().unwrap() = result.get_starting_position();
+    let (player, mut player_position) = player_query.single_mut().unwrap();
+    *player_position = result.get_starting_position();
+    commands.entity(player).remove::<RangedCharge>();
 
     // Spawn entities on the map
     result.spawn_entities(&mut commands, &items, &chassis, &spawn_tables);
@@ -168,11 +170,13 @@ mod tests {
             ship_chassis::SHIP_CHASSIS_PATH,
         },
         components::{
+            combat::Projectile,
             inventory::{Debris, Inventory, WreckSearchState},
             map::{BlockTile, VisionRange},
             ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
+        geometry::GridRay,
         register_turn_systems,
         systems::ambush::PendingAmbush,
     };
@@ -251,6 +255,36 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::NextLevel);
         app.update();
+    }
+
+    #[test]
+    fn changing_levels_clears_projectiles_and_the_players_charge() {
+        let (mut app, player) = map_test_app();
+        let world = app.world_mut();
+        let origin = Position { x: 1, y: 1 };
+        let aim = Position { x: 2, y: 1 };
+        let projectile = world
+            .spawn((
+                Projectile {
+                    target: player,
+                    ray: GridRay::toward(&origin, &aim),
+                    remaining_range: 8,
+                    tiles_per_tick: 2,
+                    damage: 4,
+                },
+                origin,
+                DeleteOnNewLevel,
+            ))
+            .id();
+        world.entity_mut(player).insert(RangedCharge {
+            target: projectile,
+            ready_tick: 5,
+        });
+
+        enter_next_level(&mut app);
+
+        assert!(app.world().get_entity(projectile).is_err());
+        assert!(app.world().get::<RangedCharge>(player).is_none());
     }
 
     #[test]

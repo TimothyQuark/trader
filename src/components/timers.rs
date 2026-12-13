@@ -14,8 +14,8 @@ pub struct HealthTimer {
     pub turns: u64,
 }
 
-/// Stores the delay before the next point of shield regeneration.
-#[derive(Component)]
+/// The first game tick on which the ship can regain a shield point.
+#[derive(Component, Default)]
 pub struct ShieldTimer {
-    pub turns: u64,
+    pub next_recharge_tick: u64,
 }

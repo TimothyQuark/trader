@@ -14,7 +14,7 @@ use crate::{
         map::{BlockTile, Position},
         rendering::Renderable,
         ships::Ship,
-        timers::WaitTimer,
+        timers::{ShieldTimer, WaitTimer},
     },
     geometry::Rect,
     systems::map::{Map, MapTileType},
@@ -147,6 +147,7 @@ fn spawn_ship(
         })
         .insert(BlockTile {})
         .insert(WaitTimer { turns: 0 })
+        .insert(ShieldTimer::default())
         .insert(Name::new(ship.name.clone()))
         .insert((chassis, stats, cargo, vision_range));
 }
