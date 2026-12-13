@@ -29,7 +29,7 @@ pub fn increment_time(
 
     for mut t in query.iter_mut() {
         /*
-        Note to self: on turn 0, we are in state AwaitingInput. The player then takes an action,
+        Note to self: on turn 0, game starts in state AwaitingInput. The player then takes an action,
         and leaves player_input system. Then we increment time by 1. Thus, other entities' first action
         is on turn 1, not turn 0. This is sort of good, because it means the player will always have the first turn
         of the game, nobody else will do ANYTHING on this turn. But may want to change in the future

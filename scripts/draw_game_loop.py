@@ -11,7 +11,9 @@ def build_diagram() -> Digraph:
     diagram.attr(
         rankdir="TB",
         label="Trader — gameplay state transitions\n"
-        "State requests take effect at the next Bevy StateTransition schedule",
+        "State requests take effect at the next Bevy StateTransition schedule\n"
+        "Update: menu input, hover and sidebars → terminal drawing → player input\n"
+        "PostUpdate: fit tooltip backgrounds after text layout",
         labelloc="t",
         fontname="sans-serif",
         fontsize="17",
@@ -50,17 +52,17 @@ def build_diagram() -> Digraph:
         )
         navigation.node(
             "MainMenu",
-            "MainMenu\nbutton_system\nEnter: setup_main_menu\nExit: cleanup_menu",
+            "MainMenu\nUpdate: button_system\nEnter: setup_main_menu\nExit: cleanup_menu",
             fillcolor="#F1F4F7",
         )
         navigation.node(
             "NewGame",
-            "NewGame\nEnter: build_new_map\nStart in empty space",
+            "NewGame\nEnter: build_new_map → map_indexing\nStart in empty space",
             fillcolor="#F1F4F7",
         )
         navigation.node(
             "NextLevel",
-            "NextLevel\nEnter: build_new_map\n"
+            "NextLevel\nEnter: build_new_map → map_indexing\n"
             "Clear the old level and build the next map",
             fillcolor="#F1F4F7",
         )
@@ -73,7 +75,7 @@ def build_diagram() -> Digraph:
             navigation.node(
                 state,
                 f"{state}\nEnter: setup_inventory_menu\n"
-                "inventory_menu_input\nthen refresh_cargo_labels",
+                "Update: inventory_menu_input\nthen refresh_cargo_labels",
                 fillcolor="#F3EDFA",
             )
 
@@ -128,7 +130,7 @@ def build_diagram() -> Digraph:
 
     with diagram.subgraph(name="cluster_turn") as turn:
         turn.attr(
-            label="Turn loop",
+            label="Turn loop — automatic phases run on entry",
             fontname="sans-serif",
             color="#B5C2CF",
             style="rounded",
@@ -138,23 +140,23 @@ def build_diagram() -> Digraph:
             ("IncrementTime", "increment_time\nthen spawn_due_ambush\nthen map_indexing"),
             (
                 "RunAI",
-                "pirate_ai → map_indexing\n"
+                "map_indexing → pirate_ai → map_indexing\n"
                 "Nearest reachable hostile\n"
                 "Target ties prefer player\n"
                 "Equal routes favor the more direct first step",
             ),
             ("RunCombat", "melee_combat_system"),
             ("RunDamage", "damage_system"),
-            ("DeleteDead", "delete_the_dead"),
+            ("DeleteDead", "delete_the_dead → map_indexing"),
             ("RunTimers", "regen_health"),
         ]
-        for state, system in phases:
-            turn.node(state, f"{state}\n{system}", group="turn")
+        for state, systems in phases:
+            turn.node(state, f"{state}\nEnter: {systems}", group="turn")
         turn.node(
             "AwaitingInput",
             "AwaitingInput\n"
-            "Enter: complete_wreck_search\n"
-            "map_indexing → player_input\n"
+            "Enter: map_indexing → complete_wreck_search\n"
+            "Update: player_input (after drawing)\n"
             "Bumping a neutral blocker costs no turn",
         )
         turn.node("GameOver", "GameOver\nPlayer died", fillcolor="#FCEEEE")

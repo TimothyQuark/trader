@@ -87,6 +87,76 @@ pub enum AppState {
     DropCargo,
 }
 
+fn register_frame_systems(app: &mut App) {
+    // Draw the indexed world before player input can move a ship.
+    // RunAI refreshes the index before the next frame is drawn.
+    app.add_systems(
+        Update,
+        (
+            update_sidebars.after(inventory_menu_input),
+            map_tooltip.run_if(run_map_tooltip),
+        )
+            .before(render_terminal),
+    )
+    .add_systems(Update, render_terminal)
+    .add_systems(
+        PostUpdate,
+        fit_tooltip_background
+            .after(bevy::sprite::update_text2d_layout)
+            .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+    )
+    .add_systems(
+        Update,
+        player_input
+            .after(render_terminal)
+            .run_if(in_state(AppState::AwaitingInput)),
+    );
+}
+
+fn register_menu_systems(app: &mut App) {
+    app.add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
+        .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
+        .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
+        .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
+        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
+        .add_systems(
+            Update,
+            (inventory_menu_input, refresh_cargo_labels)
+                .chain()
+                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
+        );
+}
+
+fn register_turn_systems(app: &mut App) {
+    app.add_systems(
+        OnEnter(AppState::NewGame),
+        (build_new_map, map_indexing).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::NextLevel),
+        (build_new_map, map_indexing).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::AwaitingInput),
+        (map_indexing, complete_wreck_search).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::IncrementTime),
+        (increment_time, spawn_due_ambush, map_indexing).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::RunAI),
+        (map_indexing, pirate_ai, map_indexing).chain(),
+    )
+    .add_systems(OnEnter(AppState::RunCombat), melee_combat_system)
+    .add_systems(OnEnter(AppState::RunDamage), damage_system)
+    .add_systems(
+        OnEnter(AppState::DeleteDead),
+        (delete_the_dead, map_indexing).chain(),
+    )
+    .add_systems(OnEnter(AppState::RunTimers), regen_health);
+}
+
 fn main() -> AppExit {
     let mut app = App::new();
 
@@ -171,63 +241,10 @@ fn main() -> AppExit {
         // .register_type::<AppState>() // use for ResourceInspectorPlugin
         // Startup systems
         .add_systems(PreStartup, || info!("Space Trader started!"))
-        .add_systems(Startup, (init_camera, init_terminal, init_map, init_player))
-        // Main menu systems
-        .add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
-        .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
-        .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
-        // Render Systems (run every frame in Update schedule)
-        // .add_systems(Update, bevy::window::close_on_esc)
-        .add_systems(Update, (render_terminal, update_sidebars, map_indexing))
-        // Map tooltip system with run condition
-        .add_systems(Update, map_tooltip.run_if(run_map_tooltip))
-        .add_systems(
-            PostUpdate,
-            fit_tooltip_background
-                .after(bevy::sprite::update_text2d_layout)
-                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-        )
-        // Inventory overlay
-        .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
-        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
-        .add_systems(
-            Update,
-            (inventory_menu_input, refresh_cargo_labels)
-                .chain()
-                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
-        )
-        // Game Systems
-        // TODO: On new game, clear the World
-        .add_systems(OnEnter(AppState::NewGame), build_new_map)
-        .add_systems(OnEnter(AppState::NextLevel), build_new_map)
-        .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
-        .add_systems(
-            Update,
-            (increment_time, spawn_due_ambush.before(map_indexing))
-                .chain()
-                .run_if(in_state(AppState::IncrementTime)),
-        )
-        .add_systems(
-            Update,
-            player_input
-                .after(map_indexing)
-                .run_if(in_state(AppState::AwaitingInput)),
-        )
-        .add_systems(
-            Update,
-            pirate_ai
-                .before(map_indexing)
-                .run_if(in_state(AppState::RunAI)),
-        )
-        .add_systems(
-            Update,
-            melee_combat_system.run_if(in_state(AppState::RunCombat)),
-        )
-        .add_systems(Update, damage_system.run_if(in_state(AppState::RunDamage)))
-        .add_systems(
-            Update,
-            delete_the_dead.run_if(in_state(AppState::DeleteDead)),
-        )
-        .add_systems(Update, regen_health.run_if(in_state(AppState::RunTimers)))
-        .run()
+        .add_systems(Startup, (init_camera, init_terminal, init_map, init_player));
+
+    register_menu_systems(&mut app);
+    register_frame_systems(&mut app);
+    register_turn_systems(&mut app);
+    app.run()
 }

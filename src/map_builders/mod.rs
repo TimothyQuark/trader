@@ -173,10 +173,8 @@ mod tests {
             ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
-        systems::{
-            ambush::{spawn_due_ambush, PendingAmbush},
-            time::increment_time,
-        },
+        register_turn_systems,
+        systems::ambush::PendingAmbush,
     };
 
     fn map_test_app() -> (App, Entity) {
@@ -227,19 +225,13 @@ mod tests {
             .insert_resource(items)
             .insert_resource(chassis)
             .insert_resource(tables)
+            .insert_resource(test_faction_catalog())
             .init_resource::<RunProgress>()
             .init_resource::<GameLog>()
             .insert_resource(GameTime { tick: 0 })
             .insert_resource(MapOverride(MapKind::Graveyard))
-            .insert_state(AppState::NewGame)
-            .add_systems(OnEnter(AppState::NewGame), build_new_map)
-            .add_systems(OnEnter(AppState::NextLevel), build_new_map)
-            .add_systems(
-                Update,
-                (increment_time, spawn_due_ambush)
-                    .chain()
-                    .run_if(in_state(AppState::IncrementTime)),
-            );
+            .insert_state(AppState::NewGame);
+        register_turn_systems(&mut app);
         let player = app
             .world_mut()
             .spawn((Player, Position { x: 0, y: 0 }, WaitTimer { turns: 0 }))
@@ -254,6 +246,53 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::NextLevel);
         app.update();
+    }
+
+    #[test]
+    fn turn_phases_refresh_the_index_and_idle_frames_leave_it_untouched() {
+        let (mut app, player) = map_test_app();
+        let world = app.world();
+        let position = world.get::<Position>(player).unwrap();
+        let map = world.resource::<Map>();
+        assert!(map.tile_content[map.xy_idx(position.x, position.y)].contains(&player));
+
+        app.update(); // IncrementTime
+        app.update(); // AwaitingInput
+        let world = app.world();
+        let tick = world.resource::<GameTime>().tick;
+        let index_changed = world.get_resource_ref::<Map>().unwrap().last_changed();
+
+        for _ in 0..3 {
+            app.update();
+        }
+
+        let world = app.world();
+        assert_eq!(
+            *world.resource::<State<AppState>>().get(),
+            AppState::AwaitingInput
+        );
+        assert_eq!(world.resource::<GameTime>().tick, tick);
+        assert_eq!(
+            world.get_resource_ref::<Map>().unwrap().last_changed(),
+            index_changed
+        );
+
+        // Simulate the movement and state request made by player_input.
+        let world = app.world_mut();
+        let old_position = world.get::<Position>(player).unwrap().clone();
+        let new_position = old_position
+            .adjacent_tiles(world.resource::<Map>())
+            .next()
+            .unwrap();
+        *world.get_mut::<Position>(player).unwrap() = new_position.clone();
+        world
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::RunAI);
+        app.update();
+
+        let map = app.world().resource::<Map>();
+        assert!(!map.tile_content[map.xy_idx(old_position.x, old_position.y)].contains(&player));
+        assert!(map.tile_content[map.xy_idx(new_position.x, new_position.y)].contains(&player));
     }
 
     #[test]
@@ -380,25 +419,25 @@ mod tests {
         assert_eq!(world.resource::<GameTime>().tick, deadline);
         assert!(world.get_entity(ambush).is_err());
         let pirates = world
-            .query::<(&Position, &DeleteOnNewLevel, &Faction, &ShipAi)>()
+            .query::<(Entity, &Position, &DeleteOnNewLevel, &Faction, &ShipAi)>()
             .iter(world)
-            .filter(|(_, _, faction, _)| faction.0 == "pirates")
-            .map(|(position, _, _, ai)| {
+            .filter(|(_, _, _, faction, _)| faction.0 == "pirates")
+            .map(|(entity, position, _, _, ai)| {
                 assert_eq!(*ai, ShipAi::PursueHostiles);
-                position.clone()
+                (entity, position.clone())
             })
             .collect::<Vec<_>>();
         assert_eq!(pirates.len(), 2);
-        assert_ne!(pirates[0], pirates[1]);
+        assert_ne!(pirates[0].1, pirates[1].1);
         let map = world.resource::<Map>();
         let player_position = world.get::<Position>(player).unwrap();
-        for pirate in pirates {
+        for (entity, pirate) in pirates {
             assert_ne!(&pirate, player_position);
             assert!(!satellites.contains(&pirate));
-            assert_eq!(
-                map.tiles[map.xy_idx(pirate.x, pirate.y)],
-                MapTileType::Space
-            );
+            let idx = map.xy_idx(pirate.x, pirate.y);
+            assert_eq!(map.tiles[idx], MapTileType::Space);
+            assert!(map.tile_content[idx].contains(&entity));
+            assert!(map.blocked_tiles[idx]);
         }
         assert_eq!(world.resource::<GameLog>().entries(), arrival_log);
 

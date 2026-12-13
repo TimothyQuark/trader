@@ -67,7 +67,7 @@ pub(crate) fn spawn_due_ambush(
         return;
     }
 
-    // Read current positions; the per-frame tile index may not have been refreshed yet.
+    // Read live positions; indexing runs after the ambush spawn.
     let occupied: HashSet<_> = positions.iter().map(|pos| (pos.x, pos.y)).collect();
     let tiles = edge_spawn_tiles(&map, &player, &occupied, &mut rand::rng());
     if tiles.is_empty() {
