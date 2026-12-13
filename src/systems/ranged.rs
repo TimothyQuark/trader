@@ -1,6 +1,6 @@
 //! Charges automatic shots and advances projectiles after ships move.
 
-use std::time::Duration;
+use std::{mem, time::Duration};
 
 use bevy::{prelude::*, time::Real};
 
@@ -9,7 +9,7 @@ use crate::{
     catalog::faction_catalog::{FactionCatalog, PLAYER_FACTION_ID},
     components::{
         combat::{HitKind, PendingHit, PendingHits, PlayerAutofire, Projectile, RangedCharge},
-        common::DeleteOnNewLevel,
+        common::{DeleteOnNewLevel, GameName},
         map::{Position, VisionRange},
         rendering::{MuzzleFlash, ProjectileTrail, TargetHighlight},
         ships::{Faction, Player, Ship, ShipAi, ShipStats},
@@ -153,6 +153,7 @@ pub(crate) fn advance_projectiles(
                 hits.push(PendingHit {
                     source: entity,
                     target: projectile.target,
+                    attacker_name: mem::take(&mut projectile.shooter_name),
                     kind: HitKind::Ranged,
                     damage: projectile.damage,
                 });
@@ -201,6 +202,7 @@ pub(crate) fn update_autofire(
             &Position,
             &ShipStats,
             &Faction,
+            Option<&GameName>,
             &VisionRange,
             Has<Player>,
             Option<&ShipAi>,
@@ -218,7 +220,8 @@ pub(crate) fn update_autofire(
         .single()
         .map_or(PLAYER_FACTION_ID, |faction| faction.0.as_str());
 
-    for (shooter, origin, stats, faction, vision, is_player, ai, charge, autofire) in &mut shooters
+    for (shooter, origin, stats, faction, name, vision, is_player, ai, charge, autofire) in
+        &mut shooters
     {
         if stats.curr_health <= 0
             || stats.ranged_range == 0
@@ -262,6 +265,10 @@ pub(crate) fn update_autofire(
             commands.spawn((
                 Projectile {
                     target,
+                    shooter_name: name.map_or_else(
+                        || format!("Ship {}", shooter.index()),
+                        |name| name.name.clone(),
+                    ),
                     ray: GridRay::toward(origin, aim),
                     remaining_range: stats.ranged_range,
                     tiles_per_tick: stats.projectile_tiles_per_tick,
@@ -360,10 +367,19 @@ mod tests {
         let world = app.world_mut();
         let origin = Position { x: 1, y: 1 };
         let shooter = spawn_ship(world, origin.clone(), "player");
-        world
-            .entity_mut(shooter)
-            .insert((Player, WaitTimer { turns: 7 }));
+        world.entity_mut(shooter).insert((
+            Player,
+            WaitTimer { turns: 7 },
+            GameName {
+                name: "Enterprise".to_owned(),
+                l_name: None,
+            },
+        ));
         let target = spawn_ship(world, Position { x: 4, y: 1 }, "pirates");
+        world.entity_mut(target).insert(GameName {
+            name: "Raider".to_owned(),
+            l_name: None,
+        });
         world.get_mut::<ShipStats>(target).unwrap().curr_shields = 1;
         let bystander = spawn_ship(world, Position { x: 3, y: 2 }, "neutral");
         world.entity_mut(bystander).insert(BlockTile {});
@@ -398,6 +414,11 @@ mod tests {
 
         combat_tick(&mut app, 26);
         let world = app.world_mut();
+        assert!(world
+            .resource::<GameLog>()
+            .entries()
+            .iter()
+            .any(|entry| entry.ends_with("Enterprise hit Raider's shields for 1")));
         let stats = world.get::<ShipStats>(target).unwrap();
         assert_eq!(stats.curr_shields, 0);
         assert_eq!(stats.curr_health, stats.max_health);

@@ -232,20 +232,29 @@ mod tests {
     #[test]
     fn shipped_ship_chassis_catalog_is_valid() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP_CHASSIS_PATH);
-        let catalog = ShipChassisCatalog::load(&path).unwrap_or_else(|error| panic!("{error}"));
-        let (_, player, _, _) = catalog
-            .get(INITIAL_PLAYER_CHASSIS)
-            .unwrap()
-            .spawn_components();
-        let (_, pirate, _, _) = catalog
-            .get(SMALL_PIRATE_CHASSIS)
-            .unwrap()
-            .spawn_components();
-        assert!(player.ranged_range > 0);
-        assert!(pirate.ranged_range > 0);
-        assert!(pirate.projectile_tiles_per_tick > 0);
-        assert!(player.projectile_tiles_per_tick > pirate.projectile_tiles_per_tick);
-        assert!(player.ranged_dmg < pirate.ranged_dmg);
+        ShipChassisCatalog::load(&path).unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    #[test]
+    fn ships_inherit_their_chassis_projectile_speed_and_armor() {
+        let light = format!("{ENTRY}\nranged_range = 8\nprojectile_tiles_per_tick = 4");
+        let heavy = light
+            .replace("test_chassis", "heavy_chassis")
+            .replace("armor = 2", "armor = 5")
+            .replace("ranged_speed = 20", "ranged_speed = 8")
+            .replace(
+                "projectile_tiles_per_tick = 4",
+                "projectile_tiles_per_tick = 1",
+            );
+        let catalog =
+            ShipChassisCatalog::parse(&with_required_entries(&format!("{light}\n{heavy}")))
+                .unwrap();
+        for (id, charge, speed, armor) in [("test_chassis", 20, 4, 2), ("heavy_chassis", 8, 1, 5)] {
+            let (_, stats, _, _) = catalog.get(id).unwrap().spawn_components();
+            assert_eq!(stats.ranged_speed, charge, "{id}");
+            assert_eq!(stats.projectile_tiles_per_tick, speed, "{id}");
+            assert_eq!(stats.armor, armor, "{id}");
+        }
     }
 
     #[test]

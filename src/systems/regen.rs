@@ -34,31 +34,24 @@ pub fn regen_shields(
 
 /// Heals damaged ships whose health timer has elapsed, then advances to the next tick.
 pub fn regen_health(
-    mut query: Query<(&mut HealthTimer, Option<&mut ShipStats>, Option<&Player>)>,
+    mut ships: Query<(&mut HealthTimer, &mut ShipStats, Has<Player>), With<Ship>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut log: ResMut<GameLog>,
     time: Res<GameTime>,
 ) {
     debug!("---------- Health Regeneration running ----------");
 
-    for (mut timer, ship_stats, player) in query.iter_mut() {
-        // Only regen if it is a ship, else panic. In future, more logic for things like stations, aliens etc.
-        if let Some(mut stats) = ship_stats {
-            if stats.health_regen == 0 {
-                continue;
+    for (mut timer, mut stats, is_player) in &mut ships {
+        if stats.curr_health <= 0 || stats.health_regen == 0 {
+            continue;
+        }
+        timer.turns = timer.turns.saturating_sub(1);
+        if timer.turns == 0 && stats.curr_health < stats.max_health {
+            stats.curr_health += 1;
+            timer.turns = stats.health_regen;
+            if is_player {
+                log.new_log("You heal some health".to_owned(), time.tick);
             }
-            if timer.turns > 0 {
-                timer.turns -= 1;
-            } else if stats.curr_health < stats.max_health {
-                stats.curr_health += 1;
-                timer.turns = stats.health_regen;
-                if let Some(_) = player {
-                    let s = format!("You heal some health");
-                    log.new_log(s, time.tick);
-                }
-            }
-        } else {
-            panic!("Trying to heal Entity that is not a ship!");
         }
     }
 

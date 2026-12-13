@@ -27,9 +27,18 @@ pub fn damage_system(
     mut commands: Commands,
     mut next_state: ResMut<NextState<AppState>>,
     mut hits: ResMut<PendingHits>,
+    mut log: ResMut<GameLog>,
     time: Res<GameTime>,
     real_time: Res<Time<Real>>,
-    mut ships: Query<(&mut ShipStats, Option<&mut ShieldTimer>, Option<&Position>), With<Ship>>,
+    mut ships: Query<
+        (
+            &mut ShipStats,
+            Option<&mut ShieldTimer>,
+            Option<&Position>,
+            Option<&GameName>,
+        ),
+        With<Ship>,
+    >,
 ) {
     debug!("---------- Damage System running! ----------");
 
@@ -38,7 +47,8 @@ pub fn damage_system(
         if hit.damage == 0 {
             continue;
         }
-        let Ok((mut ship_stats, shield_timer, position)) = ships.get_mut(hit.target) else {
+        let Ok((mut ship_stats, shield_timer, position, target_name)) = ships.get_mut(hit.target)
+        else {
             continue;
         };
 
@@ -46,7 +56,7 @@ pub fn damage_system(
             timer.next_recharge_tick = time.tick.saturating_add(SHIELD_RECHARGE_DELAY_TICKS);
         }
 
-        let impact = if hit.kind == HitKind::Ranged && ship_stats.curr_shields > 0 {
+        let (impact, points_lost) = if hit.kind == HitKind::Ranged && ship_stats.curr_shields > 0 {
             let old_shields = ship_stats.curr_shields;
             ship_stats.curr_shields = old_shields.saturating_sub_unsigned(hit.damage).max(0);
             info!(
@@ -56,7 +66,7 @@ pub fn damage_system(
                 ship_stats.curr_shields
             );
             // A shield that was up absorbs the whole hit, even when it breaks.
-            ImpactKind::Shield
+            (ImpactKind::Shield, old_shields - ship_stats.curr_shields)
         } else {
             let old_health = ship_stats.curr_health;
             ship_stats.curr_health = old_health.saturating_sub_unsigned(hit.damage);
@@ -69,8 +79,26 @@ pub fn damage_system(
                 ship_stats.curr_health,
                 ship_stats.max_health
             );
-            ImpactKind::Hull
+            (
+                ImpactKind::Hull,
+                old_health.max(0) - ship_stats.curr_health.max(0),
+            )
         };
+
+        if points_lost > 0 {
+            let target = target_name.map_or("unnamed ship", |name| name.name.as_str());
+            let part = match impact {
+                ImpactKind::Shield => "shields",
+                ImpactKind::Hull => "hull",
+            };
+            log.new_log(
+                format!(
+                    "{} hit {target}'s {part} for {points_lost}",
+                    hit.attacker_name
+                ),
+                time.tick,
+            );
+        }
 
         if let Some(position) = position.filter(|_| hit.kind == HitKind::Ranged) {
             let impacts = flashes.entry(position.clone()).or_default();
@@ -231,14 +259,15 @@ mod tests {
         let (first, second) = (first.min(second), first.max(second));
         let mut hits = world.resource_mut::<PendingHits>();
         // Queue the later hit first to verify the result is independent of enqueue order.
-        for (source, target, damage) in [
-            (second, two_hit_target, 4),
-            (first, single_hit_target, 100),
-            (first, two_hit_target, 100),
+        for (source, attacker, target, damage) in [
+            (second, "Second pirate", two_hit_target, 4),
+            (first, "First pirate", single_hit_target, 100),
+            (first, "First pirate", two_hit_target, 100),
         ] {
             hits.push(PendingHit {
                 source,
                 target,
+                attacker_name: attacker.to_owned(),
                 kind: HitKind::Ranged,
                 damage,
             });
@@ -252,6 +281,13 @@ mod tests {
         let double = app.world().get::<ShipStats>(two_hit_target).unwrap();
         assert_eq!(double.curr_shields, 0);
         assert_eq!(double.curr_health, double.max_health - 4);
+        let entries = app.world().resource::<GameLog>().entries();
+        assert!(entries
+            .iter()
+            .any(|entry| entry.ends_with("First pirate hit Test ship's shields for 1")));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.ends_with("Second pirate hit Test ship's hull for 4")));
         let world = app.world_mut();
         let flash = world.query::<&ImpactFlash>().single(world).unwrap();
         assert_eq!(flash.position, impact_position);
@@ -298,6 +334,7 @@ mod tests {
         world.resource_mut::<PendingHits>().push(PendingHit {
             source,
             target,
+            attacker_name: "Pirate".to_owned(),
             kind: HitKind::Ranged,
             damage: 1,
         });
@@ -327,6 +364,7 @@ mod tests {
             world.resource_mut::<PendingHits>().push(PendingHit {
                 source,
                 target,
+                attacker_name: "Pirate".to_owned(),
                 kind: HitKind::Ranged,
                 damage: 1,
             });
@@ -343,6 +381,30 @@ mod tests {
             assert_eq!(
                 app.world().get::<ShipStats>(target).unwrap().curr_shields,
                 expected_shields,
+                "at tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn npc_health_regen_restores_points_at_the_chassis_interval() {
+        let mut app = combat_app();
+        let world = app.world_mut();
+        let npc = spawn_ship(world);
+        world.entity_mut(npc).insert(HealthTimer::default());
+        {
+            let mut stats = world.get_mut::<ShipStats>(npc).unwrap();
+            stats.health_regen = 3;
+            stats.curr_health -= 2;
+        }
+
+        for (tick, missing_health) in [(20, 1), (21, 1), (22, 1), (23, 0), (24, 0)] {
+            app.world_mut().resource_mut::<GameTime>().tick = tick;
+            app.update();
+            let stats = app.world().get::<ShipStats>(npc).unwrap();
+            assert_eq!(
+                stats.curr_health,
+                stats.max_health - missing_health,
                 "at tick {tick}"
             );
         }

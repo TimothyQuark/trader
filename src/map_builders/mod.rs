@@ -320,6 +320,7 @@ mod tests {
             .spawn((
                 Projectile {
                     target: player,
+                    shooter_name: "Test ship".to_owned(),
                     ray: GridRay::toward(&origin, &aim),
                     remaining_range: 8,
                     tiles_per_tick: 2,

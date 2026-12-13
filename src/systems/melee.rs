@@ -48,16 +48,10 @@ pub fn melee_combat_system(
         hits.push(PendingHit {
             source: attacker,
             target: intent.target,
+            attacker_name: attacker_name.name.clone(),
             kind: HitKind::Melee,
             damage,
         });
-        log.new_log(
-            format!(
-                "The {} shoots {} for {} damage",
-                attacker_name.name, target_name.name, damage
-            ),
-            time.tick,
-        );
     }
 
     // Combat done, transition to RunDamage

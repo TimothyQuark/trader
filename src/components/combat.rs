@@ -39,6 +39,7 @@ pub(crate) struct RangedCharge {
 #[derive(Component)]
 pub(crate) struct Projectile {
     pub target: Entity,
+    pub shooter_name: String,
     pub ray: GridRay,
     pub remaining_range: u32,
     pub tiles_per_tick: u32,
@@ -56,6 +57,7 @@ pub struct PendingHit {
     /// The attacker for melee hits or the projectile for ranged hits.
     pub source: Entity,
     pub target: Entity,
+    pub attacker_name: String,
     pub kind: HitKind,
     pub damage: u32,
 }

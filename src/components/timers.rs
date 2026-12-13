@@ -9,7 +9,7 @@ pub struct WaitTimer {
 }
 
 /// Counts down to the next point of health regeneration.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct HealthTimer {
     pub turns: u64,
 }

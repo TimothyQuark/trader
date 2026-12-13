@@ -53,8 +53,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
             render_order: 0,
         })
         .insert(Position { x: 0, y: 0 })
-        .insert(HealthTimer { turns: 0 })
-        .insert(ShieldTimer::default())
+        .insert((HealthTimer::default(), ShieldTimer::default()))
         .insert((chassis, stats, cargo, vision_range))
         .id();
 

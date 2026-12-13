@@ -40,7 +40,7 @@ const PROJECTILE_PULSE_HZ: f32 = 4.0;
 const PROJECTILE_LANE_OFFSET: f32 = 0.22; // Fraction of a tile
 const TRAIL_FADE_LENGTH: Duration = Duration::from_millis(180);
 const TRAIL_OPACITY: [f32; ProjectileTrail::MAX_TILES] = [0.85, 0.58, 0.34]; // Nearest to farthest
-const MUZZLE_FLASH_LENGTH: Duration = Duration::from_millis(1000);
+const MUZZLE_FLASH_LENGTH: Duration = Duration::from_millis(500);
 const MUZZLE_FLASH_OPACITY: f32 = 0.8;
 const IMPACT_PULSE_HZ: f32 = 6.0;
 const IMPACT_COLOR_INTERVAL: Duration = Duration::from_secs(1);
@@ -1254,6 +1254,7 @@ mod tests {
                 position.clone(),
                 Projectile {
                     target,
+                    shooter_name: "Test ship".to_owned(),
                     ray: GridRay::toward(&origin, &position),
                     remaining_range: 2,
                     tiles_per_tick: 1,
@@ -1379,6 +1380,7 @@ mod tests {
                     .spawn((
                         Projectile {
                             target,
+                            shooter_name: "Test ship".to_owned(),
                             ray: GridRay::toward(&origin, &position),
                             remaining_range: 2,
                             tiles_per_tick: 1,

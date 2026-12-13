@@ -14,7 +14,7 @@ use crate::{
         map::{BlockTile, Position},
         rendering::Renderable,
         ships::Ship,
-        timers::{ShieldTimer, WaitTimer},
+        timers::{HealthTimer, ShieldTimer, WaitTimer},
     },
     geometry::Rect,
     systems::map::{Map, MapTileType},
@@ -147,7 +147,7 @@ fn spawn_ship(
         })
         .insert(BlockTile {})
         .insert(WaitTimer { turns: 0 })
-        .insert(ShieldTimer::default())
+        .insert((HealthTimer::default(), ShieldTimer::default()))
         .insert(Name::new(ship.name.clone()))
         .insert((chassis, stats, cargo, vision_range));
 }
@@ -343,7 +343,7 @@ mod tests {
             &Faction,
             &ShipAi,
             &VisionRange,
-        ), With<Ship>>();
+        ), (With<Ship>, With<HealthTimer>, With<ShieldTimer>)>();
         let mut ships: Vec<_> = spawned.iter(world).collect();
         ships.sort_by_key(|(position, ..)| position.x);
         assert_eq!(ships.len(), 2);
