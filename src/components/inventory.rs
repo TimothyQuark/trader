@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::item_catalog::{ItemCatalog, ItemId};
+use crate::catalog::item_catalog::{ItemCatalog, ItemId};
 
 /// A quantity of one catalog item, stored by its stable ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,7 +244,7 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item_catalog::{test_item_catalog, REPAIR_KIT_ID};
+    use crate::catalog::item_catalog::{test_item_catalog, REPAIR_KIT_ID};
 
     const SCRAP: &str = "item_scrap";
     const SPICES: &str = "item_spices";

@@ -10,7 +10,7 @@ The game loads all catalogs from TOML. Run `cargo test --locked shipped_` to val
 
 To inspect spawn odds from the same data the game uses, run `python3 scripts/spawn_probabilities.py empty_space 5` from the repository root. The helper requires Python 3.11 or newer and SciPy.
 
-[`factions.toml`](factions.toml) defines faction IDs and directional relationships. [`ship_chassis.toml`](ship_chassis.toml) defines reusable chassis. [`spawn_tables.toml`](spawn_tables.toml) defines the ships that use them and the tables that spawn those ships. [`items.toml`](items.toml) defines the item catalog.
+[`factions.toml`](factions.toml) defines faction IDs and directional relationships. [`ship_chassis.toml`](ship_chassis.toml) defines reusable chassis. [`spawn_ships.toml`](spawn_ships.toml) defines ship templates, and [`spawn_tables.toml`](spawn_tables.toml) defines the encounter tables that reference them. [`items.toml`](items.toml) defines the item catalog.
 
 ### Items (`items.toml` → `items`)
 
@@ -51,7 +51,7 @@ All fields are required. Values are integers.
 | `ranged_speed` | Ranged attack timing stat in ticks. Ranged attacks aren't implemented yet. |
 | `ranged_dmg` | Base damage stat for ranged attacks. |
 
-### Ships (`spawn_tables.toml` → `ships`)
+### Ships (`spawn_ships.toml` → `ships`)
 
 These ships use the existing pirate AI. Several ship definitions can share a chassis.
 

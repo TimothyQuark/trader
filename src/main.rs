@@ -14,47 +14,58 @@ https://github.com/rust-lang/rust/issues/67159#issuecomment-987882771 (possible 
 https://stackoverflow.com/questions/39204908/how-to-check-release-debug-builds-using-cfg-in-rust
  */
 
-// use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
+use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin};
 // use bevy::ecs::schedule::ReportExecutionOrderAmbiguities;
-use bevy::{app::PanicHandlerPlugin, asset::io::file::FileAssetReader, log::LogPlugin, prelude::*};
+use bevy::{
+    app::PanicHandlerPlugin,
+    asset::io::file::FileAssetReader,
+    camera::CameraUpdateSystems,
+    input::common_conditions::input_just_pressed,
+    log::LogPlugin,
+    prelude::*,
+    window::{MonitorSelection, WindowMode, WindowResized, WindowScaleFactorChanged},
+};
 // use bevy_inspector_egui::prelude::*;
 // use bevy_inspector_egui::quick::ResourceInspectorPlugin;
 // use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::{
-    faction_catalog::{FactionCatalog, FACTIONS_PATH},
-    item_catalog::{ItemCatalog, ITEMS_PATH},
+    catalog::{
+        faction_catalog::{FactionCatalog, FACTIONS_PATH},
+        item_catalog::{ItemCatalog, ITEMS_PATH},
+        ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
+        spawn::{SpawnCatalog, SpawnContext, SPAWN_SHIPS_PATH, SPAWN_TABLES_PATH},
+    },
+    components::combat::PendingHits,
     map_builders::{build_new_map, configure_map_override},
     resources::RunProgress,
-    ship_chassis::{ShipChassisCatalog, SHIP_CHASSIS_PATH},
-    spawn_tables::{SpawnTables, SPAWN_TABLES_PATH},
     systems::{
         ambush::spawn_due_ambush,
-        camera::init_camera,
+        camera::{fit_camera_viewport, init_camera},
         damage_system::{damage_system, delete_the_dead},
-        hover_tooltip::{fit_tooltip_background, map_tooltip, run_map_tooltip},
+        hover_tooltip::{fit_tooltip_background, map_tooltip},
         // debugging::debug_states,
-        input::{complete_wreck_search, player_input},
+        input::{complete_wreck_search, player_input, quit_from_map},
         inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
         main_menu::{button_system, cleanup_menu, setup_main_menu},
-        map::init_map,
+        map::{init_map, update_player_visibility},
         map_indexing::map_indexing,
         melee::melee_combat_system,
         pirate_ai::pirate_ai,
         player::init_player,
-        regen::regen_health,
-        terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
+        ranged::{advance_projectiles, autofire_input, update_autofire},
+        regen::{regen_health, regen_shields},
+        terminal::{
+            clear_impact_flashes, init_terminal, render_terminal, update_sidebars, GameLog,
+            Terminal,
+        },
         time::{increment_time, GameTime},
     },
 };
 
-mod catalog_file;
-pub mod faction_catalog;
+pub mod catalog;
 mod geometry;
-pub mod item_catalog;
 mod logging;
-pub mod ship_chassis;
-mod spawn_tables;
 mod spawner;
 mod text;
 mod utilities;
@@ -87,6 +98,121 @@ pub enum AppState {
     GameOver,
     InventoryMenu,
     DropCargo,
+}
+
+fn map_is_active(state: Res<State<AppState>>) -> bool {
+    !matches!(
+        state.get(),
+        AppState::MainMenu | AppState::LoadGame | AppState::InventoryMenu | AppState::DropCargo
+    )
+}
+
+fn register_frame_systems(app: &mut App) {
+    // Draw before player input can move a ship. RunAI refreshes the index and
+    // player visibility before the next frame is drawn.
+    app.add_systems(
+        Update,
+        (
+            autofire_input
+                .run_if(in_state(AppState::AwaitingInput))
+                .before(update_sidebars),
+            update_sidebars.after(inventory_menu_input),
+            map_tooltip.run_if(map_is_active),
+        )
+            .before(render_terminal),
+    )
+    .add_systems(Update, render_terminal)
+    .add_systems(
+        Update,
+        quit_from_map
+            .run_if(input_just_pressed(KeyCode::Escape))
+            .run_if(map_is_active),
+    )
+    .add_systems(PostStartup, fit_camera_viewport.before(CameraUpdateSystems))
+    .add_systems(
+        PostUpdate,
+        (
+            fit_camera_viewport.before(CameraUpdateSystems).run_if(
+                on_message::<WindowResized>.or_else(on_message::<WindowScaleFactorChanged>),
+            ),
+            fit_tooltip_background
+                .after(bevy::sprite::update_text2d_layout)
+                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        ),
+    )
+    .add_systems(
+        Update,
+        player_input
+            .after(render_terminal)
+            .run_if(in_state(AppState::AwaitingInput)),
+    );
+}
+
+fn register_menu_systems(app: &mut App) {
+    app.add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
+        .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
+        .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
+        .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
+        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
+        .add_systems(
+            Update,
+            (inventory_menu_input, refresh_cargo_labels)
+                .chain()
+                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
+        );
+}
+
+fn register_turn_systems(app: &mut App) {
+    app.init_resource::<PendingHits>();
+    // Impacts survive intermediate AI ticks and free menu actions until the player spends a turn.
+    for exited in [AppState::AwaitingInput, AppState::InventoryMenu] {
+        app.add_systems(
+            OnTransition {
+                exited,
+                entered: AppState::RunAI,
+            },
+            clear_impact_flashes,
+        );
+    }
+    app.add_systems(
+        OnEnter(AppState::NewGame),
+        (build_new_map, map_indexing, update_player_visibility).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::NextLevel),
+        (build_new_map, map_indexing, update_player_visibility).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::AwaitingInput),
+        (map_indexing, complete_wreck_search).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::IncrementTime),
+        (increment_time, spawn_due_ambush, map_indexing).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::RunAI),
+        (
+            map_indexing,
+            update_player_visibility,
+            pirate_ai,
+            map_indexing,
+        )
+            .chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::RunCombat),
+        (advance_projectiles, update_autofire, melee_combat_system).chain(),
+    )
+    .add_systems(OnEnter(AppState::RunDamage), damage_system)
+    .add_systems(
+        OnEnter(AppState::DeleteDead),
+        (delete_the_dead, map_indexing).chain(),
+    )
+    .add_systems(
+        OnEnter(AppState::RunTimers),
+        (regen_shields, regen_health).chain(),
+    );
 }
 
 fn main() -> AppExit {
@@ -123,28 +249,30 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let spawn_tables = match SpawnTables::load(
+    let spawn_catalog = match SpawnCatalog::load(
+        &asset_base.join(SPAWN_SHIPS_PATH),
         &asset_base.join(SPAWN_TABLES_PATH),
-        &chassis,
-        &items,
-        &factions,
+        SpawnContext {
+            chassis: &chassis,
+            items: &items,
+            factions: &factions,
+        },
     ) {
-        Ok(spawn_tables) => spawn_tables,
+        Ok(catalog) => catalog,
         Err(error) => {
-            error!("Could not load spawn tables: {error}");
+            error!("Could not load spawn catalog: {error}");
             return AppExit::error();
         }
     };
 
     // Terminal resource
     let terminal = Terminal::default();
-    let (screen_width, screen_height) = terminal.get_screen_dim();
 
     // App Builder.
     app.insert_resource(items)
         .insert_resource(chassis)
         .insert_resource(factions)
-        .insert_resource(spawn_tables)
+        .insert_resource(spawn_catalog)
         .add_plugins(
             DefaultPlugins
                 .build()
@@ -153,13 +281,17 @@ fn main() -> AppExit {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Space Trader".to_string(),
-                        resolution: (screen_width as u32, screen_height as u32).into(),
-                        resizable: false,
+                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
                         ..Default::default()
                     }),
                     ..default()
                 }),
         )
+        .add_plugins((
+            // Check FPS with RUST_LOG=bevy_diagnostic=info cargo run
+            FrameTimeDiagnosticsPlugin::default(),
+            LogDiagnosticsPlugin::default(),
+        ))
         // Resources
         .insert_resource(ClearColor(Color::BLACK)) // App bg color.
         .insert_resource(terminal)
@@ -170,63 +302,45 @@ fn main() -> AppExit {
         // .register_type::<AppState>() // use for ResourceInspectorPlugin
         // Startup systems
         .add_systems(PreStartup, || info!("Space Trader started!"))
-        .add_systems(Startup, (init_camera, init_terminal, init_map, init_player))
-        // Main menu systems
-        .add_systems(OnEnter(AppState::MainMenu), setup_main_menu)
-        .add_systems(Update, button_system.run_if(in_state(AppState::MainMenu)))
-        .add_systems(OnExit(AppState::MainMenu), cleanup_menu)
-        // Render Systems (run every frame in Update schedule)
-        // .add_systems(Update, bevy::window::close_on_esc)
-        .add_systems(Update, (render_terminal, update_sidebars, map_indexing))
-        // Map tooltip system with run condition
-        .add_systems(Update, map_tooltip.run_if(run_map_tooltip))
-        .add_systems(
-            PostUpdate,
-            fit_tooltip_background
-                .after(bevy::sprite::update_text2d_layout)
-                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-        )
-        // Inventory overlay
-        .add_systems(OnEnter(AppState::InventoryMenu), setup_inventory_menu)
-        .add_systems(OnEnter(AppState::DropCargo), setup_inventory_menu)
-        .add_systems(
-            Update,
-            (inventory_menu_input, refresh_cargo_labels)
-                .chain()
-                .run_if(in_state(AppState::InventoryMenu).or_else(in_state(AppState::DropCargo))),
-        )
-        // Game Systems
-        // TODO: On new game, clear the World
-        .add_systems(OnEnter(AppState::NewGame), build_new_map)
-        .add_systems(OnEnter(AppState::NextLevel), build_new_map)
-        .add_systems(OnEnter(AppState::AwaitingInput), complete_wreck_search)
-        .add_systems(
-            Update,
-            (increment_time, spawn_due_ambush.before(map_indexing))
-                .chain()
-                .run_if(in_state(AppState::IncrementTime)),
-        )
-        .add_systems(
-            Update,
-            player_input
-                .after(map_indexing)
-                .run_if(in_state(AppState::AwaitingInput)),
-        )
-        .add_systems(
-            Update,
-            pirate_ai
-                .before(map_indexing)
-                .run_if(in_state(AppState::RunAI)),
-        )
-        .add_systems(
-            Update,
-            melee_combat_system.run_if(in_state(AppState::RunCombat)),
-        )
-        .add_systems(Update, damage_system.run_if(in_state(AppState::RunDamage)))
-        .add_systems(
-            Update,
-            delete_the_dead.run_if(in_state(AppState::DeleteDead)),
-        )
-        .add_systems(Update, regen_health.run_if(in_state(AppState::RunTimers)))
-        .run()
+        .add_systems(Startup, (init_camera, init_terminal, init_map, init_player));
+
+    register_menu_systems(&mut app);
+    register_frame_systems(&mut app);
+    register_turn_systems(&mut app);
+    app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::state::app::StatesPlugin;
+
+    use super::*;
+
+    #[test]
+    fn escape_quits_on_the_map_but_not_in_menus() {
+        for (state, should_quit) in [
+            (AppState::AwaitingInput, true),
+            (AppState::RunAI, true),
+            (AppState::InventoryMenu, false),
+            (AppState::DropCargo, false),
+            (AppState::MainMenu, false),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(StatesPlugin)
+                .insert_state(state)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(
+                    Update,
+                    quit_from_map
+                        .run_if(input_just_pressed(KeyCode::Escape))
+                        .run_if(map_is_active),
+                );
+
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.update();
+            assert_eq!(app.should_exit(), should_quit.then_some(AppExit::Success));
+        }
+    }
 }

@@ -8,7 +8,7 @@ use std::{
 use bevy::prelude::Resource;
 use serde::Deserialize;
 
-use crate::catalog_file;
+use super::catalog_file::{Catalog, Validation};
 
 pub const FACTIONS_PATH: &str = "assets/data/factions.toml";
 pub const PLAYER_FACTION_ID: &str = "player";
@@ -22,7 +22,7 @@ pub enum Attitude {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FactionFile {
+pub(crate) struct FactionFile {
     factions: Vec<String>,
     #[serde(default)]
     hostile_to_others: Vec<String>,
@@ -49,7 +49,7 @@ pub struct FactionCatalog {
 impl FactionCatalog {
     /// Loads a TOML catalog and includes its path in any error.
     pub fn load(path: &Path) -> Result<Self, String> {
-        catalog_file::load(path, Self::parse)
+        <Self as Catalog>::load(path, ())
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -82,13 +82,21 @@ impl FactionCatalog {
         }
     }
 
+    #[cfg(test)]
     fn parse(contents: &str) -> Result<Self, String> {
-        let file: FactionFile = catalog_file::parse(contents)?;
+        <Self as Catalog>::parse(contents, ())
+    }
+}
 
+impl Catalog for FactionCatalog {
+    type File = FactionFile;
+    type Context<'a> = ();
+
+    fn from_file(file: Self::File, _: ()) -> Result<Self, String> {
         let mut factions = HashSet::with_capacity(file.factions.len());
         let mut hostile_to_others = HashSet::new();
         let mut relationships: HashMap<String, HashMap<String, Attitude>> = HashMap::new();
-        let mut problems = Vec::new();
+        let mut problems = Validation::default();
 
         for (index, id) in file.factions.into_iter().enumerate() {
             if id.trim().is_empty() {
@@ -146,24 +154,20 @@ impl FactionCatalog {
             }
         }
 
-        if problems.is_empty() {
-            Ok(Self {
+        problems.finish(
+            "faction",
+            Self {
                 factions,
                 hostile_to_others,
                 relationships,
-            })
-        } else {
-            Err(format!(
-                "faction validation failed:\n- {}",
-                problems.join("\n- ")
-            ))
-        }
+            },
+        )
     }
 }
 
 #[cfg(test)]
 pub(crate) fn test_faction_catalog() -> FactionCatalog {
-    FactionCatalog::parse(include_str!("../assets/data/factions.toml")).unwrap()
+    FactionCatalog::parse(include_str!("../../assets/data/factions.toml")).unwrap()
 }
 
 #[cfg(test)]

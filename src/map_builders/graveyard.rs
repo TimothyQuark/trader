@@ -8,11 +8,13 @@ use rand::{rngs::StdRng, seq::IteratorRandom, RngExt, SeedableRng};
 
 use super::{common::apply_room_to_map, MapBuilder};
 use crate::{
+    catalog::{
+        item_catalog::{ItemCatalog, REPAIR_KIT_ID},
+        ship_chassis::ShipChassisCatalog,
+        spawn::{SpawnCatalog, GRAVEYARD_TABLE},
+    },
     components::{inventory::Inventory, map::Position},
     geometry::Rect,
-    item_catalog::{ItemCatalog, REPAIR_KIT_ID},
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::{SpawnTables, GRAVEYARD_TABLE},
     spawner::{spawn_region, spawn_wreck},
     systems::map::{Map, MapTileType},
 };
@@ -44,9 +46,9 @@ pub(super) struct GraveyardBuilder {
 }
 
 impl GraveyardBuilder {
-    pub(super) fn new(depth: i32) -> Self {
+    pub(super) fn new(depth: i32, width: u32, height: u32) -> Self {
         Self {
-            map: Map::new(40, 24),
+            map: Map::new(width, height),
             depth,
             wreck_sites: Vec::new(),
         }
@@ -273,7 +275,7 @@ impl MapBuilder for GraveyardBuilder {
         commands: &mut Commands,
         items: &ItemCatalog,
         chassis: &ShipChassisCatalog,
-        spawn_tables: &SpawnTables,
+        spawn_tables: &SpawnCatalog,
     ) {
         let mut rng = rand::rng();
         for &index in &self.wreck_sites {
@@ -321,7 +323,7 @@ mod tests {
 
     #[test]
     fn encounter_tiles_leave_the_only_escape_route_and_wrecks_open() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         builder.map.tiles.fill(MapTileType::Wall);
         let start = builder.get_starting_position();
         let exit = builder.map.xy_idx(8, start.y);
@@ -342,7 +344,7 @@ mod tests {
 
     #[test]
     fn graveyards_have_the_requested_clusters_and_a_reachable_exit() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         let mut observed_sectors = HashSet::new();
         let mut asteroids_on_edges = [false; 3];
         for cluster_count in 0..=*ASTEROID_CLUSTER_COUNT.end() {
@@ -432,7 +434,7 @@ mod tests {
 
     #[test]
     fn blocked_exit_gets_two_routes_without_clearing_an_entire_asteroid_barrier() {
-        let mut builder = GraveyardBuilder::new(2);
+        let mut builder = GraveyardBuilder::new(2, 40, 24);
         let map = &mut builder.map;
         let barrier_x = map.width as i32 / 2;
         let top = map.height as i32 - 1;

@@ -11,10 +11,12 @@ use super::{
     time::GameTime,
 };
 use crate::{
+    catalog::{
+        ship_chassis::ShipChassisCatalog,
+        spawn::{SpawnCatalog, GRAVEYARD_AMBUSH_TABLE},
+    },
     components::{common::DeleteOnNewLevel, map::Position, ships::Player},
     resources::RunProgress,
-    ship_chassis::ShipChassisCatalog,
-    spawn_tables::{SpawnTables, GRAVEYARD_AMBUSH_TABLE},
     spawner::spawn_region,
 };
 
@@ -51,7 +53,7 @@ pub(crate) fn spawn_due_ambush(
     time: Res<GameTime>,
     progress: Res<RunProgress>,
     map: Res<Map>,
-    tables: Res<SpawnTables>,
+    tables: Res<SpawnCatalog>,
     chassis: Res<ShipChassisCatalog>,
     pending: Query<(Entity, &PendingAmbush)>,
     player: Single<&Position, With<Player>>,
@@ -65,7 +67,7 @@ pub(crate) fn spawn_due_ambush(
         return;
     }
 
-    // Read current positions; the per-frame tile index may not have been refreshed yet.
+    // Read live positions; indexing runs after the ambush spawn.
     let occupied: HashSet<_> = positions.iter().map(|pos| (pos.x, pos.y)).collect();
     let tiles = edge_spawn_tiles(&map, &player, &occupied, &mut rand::rng());
     if tiles.is_empty() {

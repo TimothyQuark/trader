@@ -3,6 +3,12 @@
 use bevy::prelude::*;
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
+use super::terminal::Terminal;
+use crate::components::{
+    map::{Position, VisionRange},
+    ships::Player,
+};
+
 // Starlight constants
 const STAR_LIGHT_MIN_RADIUS: f32 = 10.0; // In map tiles
 const STAR_LIGHT_MAX_RADIUS: f32 = 16.0;
@@ -37,32 +43,15 @@ pub struct Map {
     pub tiles: Vec<MapTileType>,
     pub width: u32,
     pub height: u32,
+    /// Tiles the player has seen at least once on this level.
     pub revealed_tiles: Vec<bool>,
+    /// Tiles currently within the player's vision range.
+    pub visible_tiles: Vec<bool>,
     pub blocked_tiles: Vec<bool>,
     starlight: Vec<Vec3>, // Baked linear RGB indexed like tiles
 
     // Each tile has a vec of entities that are ontop of it (can stack non ship entities)
     pub tile_content: Vec<Vec<Entity>>,
-}
-
-impl Default for Map {
-    /// Creates a 40-by-24 placeholder map for startup.
-    fn default() -> Self {
-        warn!("Default map initialized (still need to add as a resource)");
-        let width: u32 = 40;
-        let height: u32 = 24;
-
-        // Placeholder tiles so it is obvious this should not be used
-        Self {
-            tiles: vec![MapTileType::Placeholder; (width * height) as usize],
-            width,
-            height,
-            revealed_tiles: vec![true; (width * height) as usize],
-            blocked_tiles: vec![true; (width * height) as usize],
-            starlight: vec![Vec3::ZERO; (width * height) as usize],
-            tile_content: vec![Vec::new(); (width * height) as usize],
-        }
-    }
 }
 
 impl Map {
@@ -72,7 +61,8 @@ impl Map {
             tiles: vec![MapTileType::Wall; (width * height) as usize],
             width,
             height,
-            revealed_tiles: vec![true; (width * height) as usize],
+            revealed_tiles: vec![false; (width * height) as usize],
+            visible_tiles: vec![false; (width * height) as usize],
             blocked_tiles: vec![true; (width * height) as usize],
             starlight: vec![Vec3::ZERO; (width * height) as usize],
             tile_content: vec![Vec::new(); (width * height) as usize],
@@ -186,21 +176,40 @@ fn star_light_tint(temperature: u32) -> Vec3 {
     }
 }
 
-/// System that initializes a default map on app start
-pub fn init_map(mut commands: Commands) {
-    let map = Map::default();
+/// Installs a placeholder map until the player starts a run.
+pub fn init_map(mut commands: Commands, terminal: Res<Terminal>) {
+    debug!("---------- Initializing the map ----------");
+    let (width, height) = terminal.map_view_size();
+    let mut map = Map::new(width, height);
+    map.tiles.fill(MapTileType::Placeholder);
     commands.insert_resource(map);
 }
 
-/// Check if a map tile is a wall and is revealed (useful for rendering)
-fn is_revealed_and_wall(map: &Map, x: i32, y: i32) -> bool {
-    let idx = map.xy_idx(x, y);
-    // println!("x: {}, y: {}, idx: {}", x, y, idx);
-    map.tiles[idx] == MapTileType::Wall && map.revealed_tiles[idx]
+/// Refreshes current sight and remembers newly seen terrain for this level.
+pub fn update_player_visibility(
+    mut map: ResMut<Map>,
+    player: Query<(&Position, &VisionRange), With<Player>>,
+) {
+    debug!("---------- Updating player visibility ----------");
+    let Ok((origin, range)) = player.single() else {
+        map.visible_tiles.fill(false);
+        return;
+    };
+
+    for idx in 0..map.tiles.len() {
+        let (x, y) = map.idx_xy(idx);
+        let tile = Position {
+            x: x as i32,
+            y: y as i32,
+        };
+        let visible = range.contains(origin, &tile);
+        map.visible_tiles[idx] = visible;
+        map.revealed_tiles[idx] |= visible;
+    }
 }
 
 /// Determines the correct wall glyph to be used for a wall tile,
-/// based on how many neighboring wall tiles it has
+/// based on which neighboring wall tiles the player has discovered.
 pub fn wall_glyph(map: &Map, x: i32, y: i32) -> u8 {
     // Walls on edge of map will default to basic wall, because their neighbors
     // are out of bounds of map_tiles vec. That's why my map looks so boring
@@ -209,17 +218,21 @@ pub fn wall_glyph(map: &Map, x: i32, y: i32) -> u8 {
     }
 
     let mut mask: u8 = 0;
+    let is_known_wall = |x, y| {
+        let idx = map.xy_idx(x, y);
+        map.revealed_tiles[idx] && map.tiles[idx] == MapTileType::Wall
+    };
 
-    if is_revealed_and_wall(map, x, y - 1) {
+    if is_known_wall(x, y - 1) {
         mask += 1;
     }
-    if is_revealed_and_wall(map, x, y + 1) {
+    if is_known_wall(x, y + 1) {
         mask += 2;
     }
-    if is_revealed_and_wall(map, x - 1, y) {
+    if is_known_wall(x - 1, y) {
         mask += 4;
     }
-    if is_revealed_and_wall(map, x + 1, y) {
+    if is_known_wall(x + 1, y) {
         mask += 8;
     }
 
@@ -248,6 +261,49 @@ pub fn wall_glyph(map: &Map, x: i32, y: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_visibility_tracks_current_sight_and_memory_per_map() {
+        let mut map = Map::new(6, 3);
+        map.tiles.fill(MapTileType::Space);
+        let wall = map.xy_idx(1, 0);
+        map.tiles[wall] = MapTileType::Wall;
+        map.populate_blocked();
+
+        let mut app = App::new();
+        app.insert_resource(map)
+            .add_systems(Update, update_player_visibility);
+        let origin = Position { x: 0, y: 0 };
+        let player = app
+            .world_mut()
+            .spawn((Player, origin.clone(), VisionRange { radius: 2 }))
+            .id();
+
+        app.update();
+        let map = app.world().resource::<Map>();
+        let behind_wall = map.xy_idx(2, 0);
+        let outside_circle = map.xy_idx(2, 1);
+        assert_eq!(map.visible_tiles.iter().filter(|&&tile| tile).count(), 6);
+        assert!(map.visible_tiles[behind_wall]);
+        assert!(!map.visible_tiles[outside_circle]);
+        assert_eq!(map.revealed_tiles, map.visible_tiles);
+
+        *app.world_mut().get_mut::<Position>(player).unwrap() = Position { x: 5, y: 0 };
+        app.update();
+        let map = app.world().resource::<Map>();
+        assert!(!map.visible_tiles[behind_wall]);
+        assert!(map.revealed_tiles[behind_wall]);
+        assert!(!map.revealed_tiles[outside_circle]);
+
+        *app.world_mut().get_mut::<Position>(player).unwrap() = origin;
+        app.update();
+        assert!(app.world().resource::<Map>().visible_tiles[behind_wall]);
+
+        app.world_mut().insert_resource(Map::new(6, 3));
+        let map = app.world().resource::<Map>();
+        assert!(map.visible_tiles.iter().all(|&tile| !tile));
+        assert!(map.revealed_tiles.iter().all(|&tile| !tile));
+    }
 
     #[test]
     fn starlight_lights_terrain_and_fades_to_black() {

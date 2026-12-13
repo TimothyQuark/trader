@@ -46,8 +46,12 @@ pub struct ShipStats {
     pub armor: u32,       // Flat reduction of melee attacks
     pub melee_speed: u64, // Melee weapon speed, lower is better. Corresponds to turns in WaitingTime / GameTime ticks
     pub melee_dmg: u32,
-    pub ranged_speed: u64, // Ranged weapon speed, lower is better. Corresponds to turns in WaitingTime / GameTime ticks
+    pub ranged_speed: u64, // Ticks required to charge a shot
     pub ranged_dmg: u32,
+    /// Range in tiles; zero means unarmed.
+    pub ranged_range: u32,
+    /// Tiles traveled per game tick.
+    pub projectile_tiles_per_tick: u32,
     // TODO: Modifiers
     /*
     speed_modifier

@@ -1,23 +1,27 @@
 //! Renders the map with a CP437 sprite grid and draws player stats and the game log.
 
-use bevy::{color::palettes::css, prelude::*, sprite::Anchor};
+use std::{collections::HashSet, f32::consts::TAU, time::Duration};
+
+use bevy::{color::palettes::css, prelude::*, sprite::Anchor, time::Real};
 
 use super::{
     map::{wall_glyph, Map, MapTileType},
     time::GameTime,
 };
 use crate::{
+    catalog::item_catalog::ItemCatalog,
     components::{
+        combat::{PlayerAutofire, Projectile, RangedCharge},
         common::GameName,
         inventory::Inventory,
         map::Position,
         rendering::{
-            BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile, Renderable,
-            RightSidebar, RightSidebarLine, TerminalTile, TopSidebar,
+            AnimationTile, BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile,
+            ImpactFlash, ImpactKind, MuzzleFlash, ProjectileTile, ProjectileTrail, Renderable,
+            RightSidebar, RightSidebarLine, TargetHighlight, TerminalTile, TopSidebar,
         },
-        ships::{Player, ShipStats},
+        ships::{Player, Ship, ShipStats},
     },
-    item_catalog::ItemCatalog,
     resources::RunProgress,
     text::{char_to_cp437, default_textstyle},
 };
@@ -25,8 +29,50 @@ use crate::{
 // Layer order for different entities. Tiles at the back, text at the front
 
 const BACKGROUND_LAYER: f32 = 1.0;
-const FOREGROUND_LAYER: f32 = 2.0;
-pub const TEXT_LAYER: f32 = 3.0; // Use in other systems, kept here for organization
+const ANIMATION_LAYER: f32 = 2.0;
+const PROJECTILE_IMPACT_LAYER: f32 = 2.9;
+const PROJECTILE_LAYER: f32 = 3.0;
+const FOREGROUND_LAYER: f32 = 4.0;
+pub const TEXT_LAYER: f32 = 5.0;
+
+const REMEMBERED_BRIGHTNESS: f32 = 0.25; // Dim remembered but not visible tiles (remaining % of original brightness)
+const PROJECTILE_PULSE_HZ: f32 = 4.0;
+const PROJECTILE_LANE_OFFSET: f32 = 0.22; // Fraction of a tile
+const TRAIL_FADE_LENGTH: Duration = Duration::from_millis(180);
+const TRAIL_OPACITY: [f32; ProjectileTrail::MAX_TILES] = [0.85, 0.58, 0.34]; // Nearest to farthest
+const MUZZLE_FLASH_LENGTH: Duration = Duration::from_millis(500);
+const MUZZLE_FLASH_OPACITY: f32 = 0.8;
+const IMPACT_PULSE_HZ: f32 = 6.0;
+const IMPACT_COLOR_INTERVAL: Duration = Duration::from_secs(1);
+const TARGET_HIGHLIGHT_COLOR: Color = Color::srgba(1.0, 0.78, 0.15, 0.42);
+
+#[derive(Clone, Copy)]
+struct ProjectileMark {
+    shot: Entity,
+    direction: Vec2,
+    glyph: usize,
+    color: Color,
+}
+
+#[derive(Clone, Default)]
+struct ProjectileCell {
+    marks: [Option<ProjectileMark>; 2],
+    impact: Option<Color>,
+}
+
+impl ProjectileCell {
+    /// Keep the first mark and leave the other slot for an opposing direction.
+    /// The caller records heads before trails so a trail cannot replace a head.
+    fn add_mark(&mut self, mark: ProjectileMark) {
+        match self.marks[0] {
+            None => self.marks[0] = Some(mark),
+            Some(first) if first.direction.dot(mark.direction) < 0.0 => {
+                self.marks[1].get_or_insert(mark);
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Resource that holds log entries of the game, which are printed to the bottom of the screen
 #[derive(Resource, Default)]
@@ -64,6 +110,8 @@ pub struct Terminal {
     // If None, then this tile is black (i.e. not rendered)
     pub foreground_tiles: Vec<(usize, Option<Color>)>, // Vec<(SpriteIndex, Color)
     pub background_tiles: Vec<(usize, Option<Color>)>, // Vec<(SpriteIndex, Color)
+    animation_tiles: Vec<Option<Color>>,
+    projectile_tiles: Vec<ProjectileCell>,
 
     // External systems can tell the Terminal to highlight tiles the next frame
     // Note this can be used to highlight tiles outside the map
@@ -82,49 +130,38 @@ pub struct Terminal {
 }
 
 impl Default for Terminal {
-    /// Returns default Terminal resource.
-    ///
-    /// Tile size: 20 pixels\
-    /// Screen width: 1080 pixels\
-    /// Screen height: 720 pixels\
-    /// Top Sidebar: 1 tile
-    /// Bottom Sidebar: 11 tiles
-    /// Right Sidebar: 14 tiles
+    /// Creates the fixed 1920 × 1080 game layout with an 80 × 40 map.
     fn default() -> Self {
-        let tile_size = 20;
-        let screen_width = 1080;
-        let screen_height = 720;
+        const TILE_SIZE: u32 = 20;
+        const SCREEN_WIDTH: u32 = 1920;
+        const SCREEN_HEIGHT: u32 = 1080;
+        const TOP_SIDEBAR_HEIGHT: u32 = 1;
+        const BOTTOM_SIDEBAR_HEIGHT: u32 = 13;
+        const RIGHT_SIDEBAR_WIDTH: u32 = 16;
 
-        let terminal_width = screen_width / tile_size;
-        let terminal_height = screen_height / tile_size;
-
-        let top_sidebar_height = 1;
-        let bottom_sidebar_height = 11;
-        let right_sidebar_width = 14;
+        let terminal_width = SCREEN_WIDTH / TILE_SIZE;
+        let terminal_height = SCREEN_HEIGHT / TILE_SIZE;
+        let cells = (terminal_width * terminal_height) as usize;
 
         Self {
-            tile_size,
-            screen_width,
-            screen_height,
+            tile_size: TILE_SIZE,
+            screen_width: SCREEN_WIDTH,
+            screen_height: SCREEN_HEIGHT,
             terminal_width,
             terminal_height,
-            foreground_tiles: vec![
-                (0, Some(css::BLUE.into()));
-                (screen_width / tile_size * screen_height / tile_size) as usize
-            ],
-            background_tiles: vec![
-                (0, Some(css::PINK.into()));
-                (screen_width / tile_size * screen_height / tile_size) as usize
-            ],
-            top_sidebar_height,
-            bottom_sidebar_height,
-            right_sidebar_width,
+            foreground_tiles: vec![(0, None); cells],
+            background_tiles: vec![(0, None); cells],
+            animation_tiles: vec![None; cells],
+            projectile_tiles: vec![ProjectileCell::default(); cells],
+            top_sidebar_height: TOP_SIDEBAR_HEIGHT,
+            bottom_sidebar_height: BOTTOM_SIDEBAR_HEIGHT,
+            right_sidebar_width: RIGHT_SIDEBAR_WIDTH,
 
             top_sidebar_text: "This is default text".to_string(),
-            bottom_sidebar_text: vec![String::new(); bottom_sidebar_height as usize],
+            bottom_sidebar_text: vec![String::new(); BOTTOM_SIDEBAR_HEIGHT as usize],
             right_sidebar_text: vec![
-                "Right sidebar text (From Terminal)\n".to_string();
-                (terminal_height - bottom_sidebar_height - top_sidebar_height)
+                String::new();
+                (terminal_height - BOTTOM_SIDEBAR_HEIGHT - TOP_SIDEBAR_HEIGHT)
                     as usize
             ],
             highlight_tiles: vec![],
@@ -153,6 +190,11 @@ impl Terminal {
             background_tiles: vec![
                 (0, Some(css::PINK.into()));
                 (screen_width / tile_size * screen_height / tile_size) as usize
+            ],
+            animation_tiles: vec![None; (terminal_width * terminal_height) as usize],
+            projectile_tiles: vec![
+                ProjectileCell::default();
+                (terminal_width * terminal_height) as usize
             ],
             top_sidebar_text: "This is default text".to_string(),
             ..Default::default()
@@ -195,14 +237,54 @@ impl Terminal {
         (term_x_idx, term_y_idx)
     }
 
-    /// Tell the Terminal to highlight terminal tiles in next frame\
-    /// Arguments: Slice[terminal_idx, Color]
+    pub(crate) fn map_view_size(&self) -> (u32, u32) {
+        (
+            self.terminal_width - self.right_sidebar_width,
+            self.terminal_height - self.top_sidebar_height - self.bottom_sidebar_height,
+        )
+    }
+
+    /// Converts a point on the centered terminal to a cell, counting rows from the bottom.
+    pub(crate) fn world_to_cell(&self, position: Vec2) -> Option<(u32, u32)> {
+        let size = Vec2::new(self.screen_width as f32, self.screen_height as f32);
+        let position = position + size / 2.0;
+        if !(position.cmpge(Vec2::ZERO) & position.cmplt(size)).all() {
+            return None;
+        }
+        let cell = (position / self.tile_size as f32).as_uvec2();
+        Some((cell.x, cell.y))
+    }
+
+    /// Returns the map tile at a terminal cell, excluding sidebars and unused cells.
+    pub(crate) fn map_tile_at(&self, map: &Map, x: u32, y: u32) -> Option<usize> {
+        let y = y.checked_sub(self.bottom_sidebar_height)?;
+        let (width, height) = self.map_view_size();
+        if x >= width.min(map.width) || y >= height.min(map.height) {
+            return None;
+        }
+        Some(map.xy_idx(x as i32, y as i32))
+    }
+
+    fn visible_cell(&self, map: &Map, position: &Position) -> Option<usize> {
+        let (x, y) = (position.x as u32, position.y as u32);
+        let (view_width, view_height) = self.map_view_size();
+        if x >= view_width.min(map.width)
+            || y >= view_height.min(map.height)
+            || !map.visible_tiles[map.xy_idx(position.x, position.y)]
+        {
+            return None;
+        }
+        let (x, y) = self.map_coord_to_term_coord(x, y);
+        Some(self.xy_idx(x, y))
+    }
+
+    /// Tints the given terminal cells on the animation layer for one frame.
     pub fn highlight_tiles(&mut self, tiles: &[(usize, Color)]) {
         self.highlight_tiles.extend(tiles);
     }
 }
 
-/// Spawns the foreground and background sprite grids and the sidebar text entities.
+/// Spawns the terminal sprite layers and the sidebar text entities.
 pub fn init_terminal(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -233,58 +315,65 @@ pub fn init_terminal(
     let x_max: i32 = (terminal.screen_width as i32) / 2;
     let y_min: i32 = (-1 * terminal.screen_height as i32 / 2) + terminal.tile_size as i32 / 2;
     let y_max: i32 = (terminal.screen_height as i32) / 2;
+    let (map_width, map_height) = terminal.map_view_size();
+    let map_rows = terminal.bottom_sidebar_height..terminal.bottom_sidebar_height + map_height;
+    let tile_size = Vec2::splat(terminal.tile_size as f32);
 
     let mut idx: usize = 0;
     // Order of these loops matters because it sets idx
     for y in (y_min..y_max).step_by(terminal.tile_size as usize) {
         for x in (x_min..x_max).step_by(terminal.tile_size as usize) {
-            // println!("x:{}, y: {}", x, y);
-
-            // Spawn foreground glyph tiles
+            let (column, row) = terminal.idx_xy(idx as u32);
+            let in_map = column < map_width && map_rows.contains(&row);
+            let tile_sprite = |layer, sprite| {
+                (
+                    sprite,
+                    Transform::from_xyz(x as f32, y as f32, layer),
+                    TerminalTile { idx },
+                    Visibility::Hidden,
+                )
+            };
+            let glyph_sprite = |glyph| Sprite {
+                color: Color::NONE,
+                ..Sprite::from_atlas_image(
+                    texture_handle.clone(),
+                    TextureAtlas {
+                        layout: texture_atlas_layout_handle.clone(),
+                        index: char_to_cp437(glyph),
+                    },
+                )
+            };
+            // Solid fills must not sample neighboring glyphs when the viewport scales.
+            let solid_sprite = || Sprite::from_color(Color::NONE, tile_size);
             commands.spawn((
-                Sprite {
-                    color: css::PINK.into(),
-                    ..Sprite::from_atlas_image(
-                        texture_handle.clone(), // Cloning the handle is cheap
-                        TextureAtlas {
-                            layout: texture_atlas_layout_handle.clone(), // Cloning the handle is cheap
-                            index: 3,                                    // Debug sprite
-                        },
-                    )
-                },
-                Transform {
-                    // Translation is middle of sprite, hence iterator uses stuff like tile_size / 2.0 etc
-                    translation: Vec3::new(x as f32, y as f32, FOREGROUND_LAYER),
-                    scale: Vec3::splat(1.0),
-                    ..Default::default()
-                },
-                TerminalTile { idx },
-                ForegroundTile,
-                Name::new("ForegroundTile"),
+                tile_sprite(ANIMATION_LAYER, solid_sprite()),
+                AnimationTile,
+                Name::new("AnimationTile"),
             ));
-
-            // Spawn background glyph tiles
-            commands.spawn((
-                Sprite {
-                    color: css::GREEN.into(),
-                    ..Sprite::from_atlas_image(
-                        texture_handle.clone(), // Cloning the handle is cheap
-                        TextureAtlas {
-                            layout: texture_atlas_layout_handle.clone(), // Cloning the handle is cheap
-                            index: 10,                                   // Debug sprite
-                        },
-                    )
-                },
-                Transform {
-                    // Translation is middle of sprite, hence iterator uses stuff like tile_size / 2.0 etc
-                    translation: Vec3::new(x as f32, y as f32, BACKGROUND_LAYER),
-                    scale: Vec3::splat(1.0),
-                    ..Default::default()
-                },
-                TerminalTile { idx },
-                BackgroundTile,
-                Name::new("BackgroundTile"),
-            ));
+            if in_map {
+                commands.spawn((
+                    tile_sprite(FOREGROUND_LAYER, glyph_sprite(' ')),
+                    ForegroundTile,
+                    Name::new("ForegroundTile"),
+                ));
+                commands.spawn((
+                    tile_sprite(BACKGROUND_LAYER, solid_sprite()),
+                    BackgroundTile,
+                    Name::new("BackgroundTile"),
+                ));
+                for lane in 0..2 {
+                    commands.spawn((
+                        tile_sprite(PROJECTILE_LAYER, glyph_sprite('•')),
+                        ProjectileTile::Flight(lane),
+                        Name::new("ProjectileTile"),
+                    ));
+                }
+                commands.spawn((
+                    tile_sprite(PROJECTILE_IMPACT_LAYER, glyph_sprite('○')),
+                    ProjectileTile::Impact,
+                    Name::new("ProjectileImpactTile"),
+                ));
+            }
 
             idx += 1;
         }
@@ -404,117 +493,150 @@ pub fn init_terminal(
     }
 }
 
-/// Composites terrain, entities, and highlights in that order, then updates sprites and text.
+fn terrain_appearance(map: &Map, idx: usize, x: u32, y: u32) -> (usize, Color, Color) {
+    let (glyph, foreground, background) = match map.tiles[idx] {
+        MapTileType::Space => (' ', Color::WHITE, map.starlight_color(idx)),
+        MapTileType::Wall => {
+            return (
+                wall_glyph(map, x as i32, y as i32) as usize,
+                css::BLUE.into(),
+                Color::BLACK,
+            );
+        }
+        MapTileType::Placeholder => ('↓', css::GREEN.into(), Color::BLACK),
+        MapTileType::Planet => ('O', css::SEA_GREEN.into(), map.starlight_color(idx)),
+        MapTileType::Moon => ('o', css::GREEN.into(), map.starlight_color(idx)),
+        MapTileType::Wormhole => ('Ω', css::PURPLE.into(), Color::BLACK),
+        MapTileType::Star(_) => ('$', css::YELLOW.into(), map.starlight_color(idx)),
+        MapTileType::Asteroids => (
+            'A',
+            Srgba::hex("#918A80").expect("valid asteroid color").into(),
+            map.starlight_color(idx),
+        ),
+    };
+    (char_to_cp437(glyph), foreground, background)
+}
+
+fn dim_remembered_color(color: Color) -> Color {
+    let linear = color.to_linear();
+    Color::linear_rgba(
+        linear.red * REMEMBERED_BRIGHTNESS,
+        linear.green * REMEMBERED_BRIGHTNESS,
+        linear.blue * REMEMBERED_BRIGHTNESS,
+        linear.alpha,
+    )
+}
+
+fn pulse(seconds: f32, frequency: f32) -> f32 {
+    // Keep pulses visible at their dimmest.
+    0.65 + 0.35 * (seconds * frequency * TAU).cos()
+}
+
+fn fade_remaining(now: Duration, started_at: Duration, length: Duration) -> Option<f32> {
+    let elapsed = now.saturating_sub(started_at);
+    (elapsed < length).then(|| 1.0 - elapsed.as_secs_f32() / length.as_secs_f32())
+}
+
+/// Clears the previous turn's impact markers when the player commits an action.
+pub(crate) fn clear_impact_flashes(
+    mut commands: Commands,
+    flashes: Query<Entity, With<ImpactFlash>>,
+) {
+    debug!("---------- Clearing Impact Flashes ----------");
+
+    for entity in &flashes {
+        commands.entity(entity).despawn();
+    }
+}
+
+/// Composites the map and its effects, then updates terminal sprites and text.
 pub fn render_terminal(
-    // mut commands: Commands,
+    mut commands: Commands,
     map: Res<Map>,
+    real_time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
     r_query: Query<(&Renderable, &Position), With<Renderable>>,
-    // QuerySet limited to 4 QueryState
+    projectiles: Query<(Entity, &Position, &ProjectileTrail), With<Projectile>>,
+    trails: Query<(Entity, &ProjectileTrail)>,
+    muzzle_flashes: Query<(Entity, &MuzzleFlash)>,
+    flashes: Query<(Entity, &ImpactFlash)>,
+    highlights: Query<(Entity, &TargetHighlight)>,
+    ships: Query<(&Position, &ShipStats), With<Ship>>,
+    mut split_shots: Local<HashSet<Entity>>,
     mut p: ParamSet<(
         Query<(
             &mut Sprite,
+            &mut Visibility,
             &TerminalTile,
             Option<&ForegroundTile>,
             Option<&BackgroundTile>,
+            Has<AnimationTile>,
+            Option<&ProjectileTile>,
+            &mut Anchor,
         )>,
         Query<&mut Text2d, With<TopSidebar>>,
         Query<(&mut Text2d, &RightSidebarLine)>,
         Query<(&mut Text2d, &BottomSidebarLine)>,
     )>,
 ) {
-    // Update text of the top sidebar
-    p.p1().single_mut().unwrap().0 = terminal.top_sidebar_text.clone();
+    trace!("---------- Rendering terminal ----------");
+
+    // Avoid re-running Bevy's text layout when the displayed text hasn't changed.
+    let mut top_sidebar = p.p1();
+    let mut top_text = top_sidebar.single_mut().unwrap();
+    if top_text.0 != terminal.top_sidebar_text {
+        top_text.0.clone_from(&terminal.top_sidebar_text);
+    }
 
     // Update text of the right sidebar child lines
     for (mut text, line) in p.p2().iter_mut() {
-        if line.line_idx < terminal.right_sidebar_text.len() {
-            text.0 = terminal.right_sidebar_text[line.line_idx].clone();
+        if let Some(value) = terminal.right_sidebar_text.get(line.line_idx) {
+            if text.0 != *value {
+                text.0.clone_from(value);
+            }
         }
     }
 
     // Update text of the bottom sidebar child lines
     for (mut text, line) in p.p3().iter_mut() {
-        if line.line_idx < terminal.bottom_sidebar_text.len() {
-            text.0 = terminal.bottom_sidebar_text[line.line_idx].clone();
+        if let Some(value) = terminal.bottom_sidebar_text.get(line.line_idx) {
+            if text.0 != *value {
+                text.0.clone_from(value);
+            }
         }
     }
 
-    // Update the contents of the tile layers (foreground_tiles and background_tiles) stored in the Terminal
-    // that are used to render the map. By default, the map renders background to black
-    for (map_idx, &map_tile) in map.tiles.iter().enumerate() {
-        // let (map_x_idx, map_y_idx) = map.idx_xy(map_idx as u32);
+    // Reset the layers so unseen or unused cells cannot retain previous effects.
+    terminal.animation_tiles.fill(None);
+    terminal.projectile_tiles.fill(ProjectileCell::default());
+    let (view_width, view_height) = terminal.map_view_size();
+    let space_glyph = char_to_cp437(' ');
+    let background_glyph = char_to_cp437('█');
+    let bottom = terminal.bottom_sidebar_height;
+    for y in bottom..bottom + view_height {
+        let start = terminal.xy_idx(0, y);
+        let end = start + view_width as usize;
+        terminal.foreground_tiles[start..end].fill((space_glyph, Some(Color::WHITE)));
+        terminal.background_tiles[start..end].fill((background_glyph, Some(Color::BLACK)));
+    }
 
-        // Shift map_y_idx up so it is not covered by the game log. Nothing need to
-        // be done with map_x_idx for now.
-        let (map_x_idx, map_y_idx) = map.idx_xy(map_idx);
-        let (term_x_idx, term_y_idx) = terminal.map_coord_to_term_coord(map_x_idx, map_y_idx);
-
-        if term_x_idx < (terminal.terminal_width - terminal.right_sidebar_width)
-            && term_y_idx < terminal.terminal_height - terminal.top_sidebar_height
-            && term_y_idx >= terminal.bottom_sidebar_height
-        {
-            // println!("map_idx: {}, map_x_idx: {}, map_y_idx: {}", map_idx, map_x_idx, map_y_idx);
-
-            // Convert map_idx to terminal_idx
-            let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
-
-            // Determine the correct glyph and color to show for the foreground_tiles
-            // Many tiles change background based on other factors, such as starlight
-            match map_tile {
-                MapTileType::Space => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(' ');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(Color::WHITE);
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Wall => {
-                    // Wall tiles change based on their neighbors
-                    terminal.foreground_tiles[terminal_idx].0 =
-                        wall_glyph(&map, map_x_idx as i32, map_y_idx as i32) as usize;
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::BLUE.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Placeholder => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('↓');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Planet => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('O');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::SEA_GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Moon => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('o');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Wormhole => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('Ω');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::PURPLE.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Star(_) => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('$');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::YELLOW.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Asteroids => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
-                    // terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
-                    terminal.foreground_tiles[terminal_idx].1 =
-                        Some(Srgba::hex("#918A80").expect("valid asteroid color").into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
+    let map_width = map.width.min(view_width);
+    let map_height = map.height.min(view_height);
+    for y in 0..map_height {
+        for x in 0..map_width {
+            let map_idx = map.xy_idx(x as i32, y as i32);
+            if !map.revealed_tiles[map_idx] {
+                continue;
             }
+            let (glyph, mut foreground, mut background) = terrain_appearance(&map, map_idx, x, y);
+            if !map.visible_tiles[map_idx] {
+                foreground = dim_remembered_color(foreground);
+                background = dim_remembered_color(background);
+            }
+            let (term_x, term_y) = terminal.map_coord_to_term_coord(x, y);
+            let terminal_idx = terminal.xy_idx(term_x, term_y);
+            terminal.foreground_tiles[terminal_idx] = (glyph, Some(foreground));
+            terminal.background_tiles[terminal_idx] = (background_glyph, Some(background));
         }
     }
 
@@ -524,57 +646,201 @@ pub fn render_terminal(
     Sort Renderable entities by their render order. The lower the render order, the
     higher the priority (Player has priority 0)
      */
-    let mut data = r_query.iter().collect::<Vec<_>>();
-    data.sort_by(|&a, &b| b.0.render_order.cmp(&a.0.render_order));
-    for (renderable, position) in data.iter() {
-        // Calculate terminal coords and index
-        let (term_x_idx, term_y_idx) =
-            terminal.map_coord_to_term_coord(position.x as u32, position.y as u32);
-        let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
-
+    let mut data: Vec<_> = r_query
+        .iter()
+        .filter_map(|(renderable, position)| {
+            terminal
+                .visible_cell(&map, position)
+                .map(|idx| (renderable, idx))
+        })
+        .collect();
+    data.sort_by(|a, b| b.0.render_order.cmp(&a.0.render_order));
+    for (renderable, terminal_idx) in data {
         // Update foreground tiles. Overwrites what the map rendered
         terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(renderable.glyph);
         terminal.foreground_tiles[terminal_idx].1 = Some(renderable.fg);
         // A foreground-only glyph lets the tile background show through.
         if let Some(bg) = renderable.bg {
-            terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
+            terminal.background_tiles[terminal_idx].0 = background_glyph;
             terminal.background_tiles[terminal_idx].1 = Some(bg);
         }
     }
 
-    // Check if there are any tiles that should be highlighted. Clear after rendering for a single frame
-    let highlighted_tiles = terminal.highlight_tiles.clone();
-    for (idx, color) in highlighted_tiles {
-        terminal.background_tiles[idx].0 = char_to_cp437('█');
-        terminal.background_tiles[idx].1 = Some(color);
+    let now = real_time.elapsed();
+    // Reserve room for heads before drawing trails, even when they share a cell.
+    let shot_brightness = pulse(real_time.elapsed_secs(), PROJECTILE_PULSE_HZ);
+    let shot_glyph = char_to_cp437('•');
+    for (shot, position, trail) in &projectiles {
+        if let Some(idx) = terminal.visible_cell(&map, position) {
+            let color = Color::linear_rgb(
+                trail.color.red * shot_brightness,
+                trail.color.green * shot_brightness,
+                trail.color.blue * shot_brightness,
+            );
+            terminal.projectile_tiles[idx].add_mark(ProjectileMark {
+                shot,
+                direction: trail.direction,
+                glyph: shot_glyph,
+                color,
+            });
+        }
+    }
+
+    let trail_glyph = char_to_cp437('·');
+    for (entity, trail) in &trails {
+        let fade = trail.fade_started_at.map_or(Some(1.0), |started_at| {
+            fade_remaining(now, started_at, TRAIL_FADE_LENGTH)
+        });
+        let Some(fade) = fade else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        for (position, opacity) in trail.tiles.iter().zip(TRAIL_OPACITY) {
+            if let Some(idx) = terminal.visible_cell(&map, position) {
+                let color = trail.color.with_alpha(opacity * fade);
+                terminal.projectile_tiles[idx].add_mark(ProjectileMark {
+                    shot: entity,
+                    direction: trail.direction,
+                    glyph: trail_glyph,
+                    color: color.into(),
+                });
+            }
+        }
+    }
+
+    // If two shots overlap anywhere, offset their whole visible tracks together.
+    split_shots.clear();
+    for cell in &terminal.projectile_tiles {
+        if let [Some(first), Some(second)] = cell.marks {
+            split_shots.extend([first.shot, second.shot]);
+        }
+    }
+
+    // Impact rings render beneath the flight glyphs; the newest impact sequence wins.
+    let mut flashes: Vec<_> = flashes.iter().collect();
+    flashes.sort_unstable_by_key(|&(entity, flash)| (flash.started_at, entity));
+    for (_, flash) in flashes {
+        if let Some(idx) = terminal
+            .visible_cell(&map, &flash.position)
+            .filter(|_| !flash.impacts.is_empty())
+        {
+            let elapsed = now.saturating_sub(flash.started_at);
+            let phase = elapsed.as_millis() / IMPACT_COLOR_INTERVAL.as_millis();
+            let index = (phase % flash.impacts.len() as u128) as usize;
+            let kind = flash.impacts[index];
+            let brightness = pulse(elapsed.as_secs_f32(), IMPACT_PULSE_HZ);
+            let color = match kind {
+                ImpactKind::Shield => Color::linear_rgb(0.15 * brightness, brightness, brightness),
+                ImpactKind::Hull => {
+                    Color::linear_rgb(brightness, 0.35 * brightness, 0.05 * brightness)
+                }
+            };
+            terminal.projectile_tiles[idx].impact = Some(color);
+        }
+    }
+
+    for (entity, highlight) in &highlights {
+        let target = ships
+            .get(highlight.target)
+            .ok()
+            .filter(|(_, stats)| stats.curr_health > 0);
+        let Some((position, _)) = target.filter(|_| now < highlight.expires_at) else {
+            commands.entity(entity).remove::<TargetHighlight>();
+            continue;
+        };
+        if let Some(idx) = terminal.visible_cell(&map, position) {
+            terminal.animation_tiles[idx] = Some(TARGET_HIGHLIGHT_COLOR);
+        }
+    }
+
+    for (entity, flash) in &muzzle_flashes {
+        let Some(fade) = fade_remaining(now, flash.started_at, MUZZLE_FLASH_LENGTH) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        if let Some(idx) = terminal.visible_cell(&map, &flash.position) {
+            terminal.animation_tiles[idx] =
+                Some(flash.color.with_alpha(MUZZLE_FLASH_OPACITY * fade).into());
+        }
+    }
+
+    // One-frame requests (such as hover) take precedence over timed highlights.
+    for highlight_idx in 0..terminal.highlight_tiles.len() {
+        let (idx, color) = terminal.highlight_tiles[highlight_idx];
+        if idx >= terminal.animation_tiles.len() {
+            continue;
+        }
+        let (x, y) = terminal.idx_xy(idx as u32);
+        if terminal
+            .map_tile_at(&map, x, y)
+            .is_some_and(|map_idx| !map.visible_tiles[map_idx])
+        {
+            continue;
+        }
+        terminal.animation_tiles[idx] = Some(color);
     }
     terminal.highlight_tiles.clear();
 
-    // All tile layers have been updated, now use their contents to update the terminal tiles
-    // Render the glyphs and colors of the terminal tiles
-    for (mut sprite, tile, fg, bg) in p.p0().iter_mut() {
-        // Tile to update is foreground
-        if let Some(_) = fg {
-            if let Some(ref mut atlas) = sprite.texture_atlas {
-                atlas.index = terminal.foreground_tiles[tile.idx].0;
+    let impact_glyph = char_to_cp437('○');
+    for (mut sprite, mut visibility, tile, fg, bg, animation, projectile, mut anchor) in
+        p.p0().iter_mut()
+    {
+        let idx = tile.idx;
+        let (glyph, color) = if fg.is_some() {
+            let (glyph, color) = terminal.foreground_tiles[idx];
+            (glyph, color.unwrap_or(Color::NONE))
+        } else if bg.is_some() {
+            let (glyph, color) = terminal.background_tiles[idx];
+            (glyph, color.unwrap_or(Color::BLACK))
+        } else if animation {
+            (
+                background_glyph,
+                terminal.animation_tiles[idx].unwrap_or(Color::NONE),
+            )
+        } else if let Some(projectile) = projectile {
+            let cell = &terminal.projectile_tiles[idx];
+            match projectile {
+                ProjectileTile::Flight(lane) => {
+                    let mark = cell.marks[*lane];
+                    let offset = mark.filter(|mark| split_shots.contains(&mark.shot)).map_or(
+                        Anchor::CENTER,
+                        |mark| {
+                            // The anchor moves opposite the glyph, toward the left of travel.
+                            Anchor(
+                                Vec2::new(-mark.direction.y, mark.direction.x)
+                                    * PROJECTILE_LANE_OFFSET,
+                            )
+                        },
+                    );
+                    if *anchor != offset {
+                        *anchor = offset;
+                    }
+                    mark.map_or((space_glyph, Color::NONE), |mark| (mark.glyph, mark.color))
+                }
+                ProjectileTile::Impact => (impact_glyph, cell.impact.unwrap_or(Color::NONE)),
             }
-            sprite.color = terminal.foreground_tiles[tile.idx].1.unwrap();
-        }
-        // Tile to update is background
-        else if let Some(_) = bg {
-            if let Some(ref mut atlas) = sprite.texture_atlas {
-                atlas.index = terminal.background_tiles[tile.idx].0;
-            }
-            if let Some(color) = terminal.background_tiles[tile.idx].1 {
-                sprite.color = color;
-            } else {
-                // Do not render background, i.e. black tile
-                // Sprite index has already been set to 219 previously
-                sprite.color = Color::BLACK;
-            }
-            // println!("Rendering bg tile: index {}, color {:?}", sprite.color);
         } else {
             panic!("TerminalTile found that is missing an identification of its render layer");
+        };
+        // The camera clears to black. Blank glyphs and transparent effects also
+        // don't need to be extracted, sorted, or drawn.
+        let hidden =
+            glyph == space_glyph || color.alpha() == 0.0 || (bg.is_some() && color == Color::BLACK);
+        visibility.set_if_neq(if hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+
+        if sprite.color != color {
+            sprite.color = color;
+        }
+        if sprite
+            .texture_atlas
+            .as_ref()
+            .is_some_and(|atlas| atlas.index != glyph)
+        {
+            sprite.texture_atlas.as_mut().unwrap().index = glyph;
         }
     }
 }
@@ -586,10 +852,20 @@ pub fn update_sidebars(
     mut log: ResMut<GameLog>,
     progress: Res<RunProgress>,
     items: Res<ItemCatalog>,
-    query: Query<(&ShipStats, &GameName, &Inventory), With<Player>>,
+    query: Query<
+        (
+            &ShipStats,
+            &GameName,
+            &Inventory,
+            Option<&PlayerAutofire>,
+            Option<&RangedCharge>,
+        ),
+        With<Player>,
+    >,
+    targets: Query<(&GameName, &ShipStats), With<Ship>>,
 ) {
     // Player info
-    let Ok((ship_stats, name, cargo)) = query.single() else {
+    let Ok((ship_stats, name, cargo, autofire, charge)) = query.single() else {
         panic!("Found more than one player???");
     };
 
@@ -598,6 +874,18 @@ pub fn update_sidebars(
         "Turn: {:<6} Depth: {:<4}      Credits: ☼{}",
         time.tick, progress.depth, cargo.credits,
     );
+
+    let enabled = autofire.is_none_or(|settings| settings.enabled);
+    let target_name = |entity| {
+        targets
+            .get(entity)
+            .ok()
+            .filter(|(_, stats)| stats.curr_health > 0)
+            .map(|(name, _)| name.name.as_str())
+    };
+    let priority_name = autofire
+        .and_then(|settings| settings.priority)
+        .and_then(target_name);
 
     // Update right sidebar
     for (idx, line) in &mut terminal.right_sidebar_text.iter_mut().enumerate() {
@@ -625,8 +913,36 @@ pub fn update_sidebars(
             )), // TODO: Show as fraction
             9 => line.push_str(&format!("Gatling Firerate: {}\n", ship_stats.melee_speed)),
             10 => line.push_str(&format!("Gatling Damage: {}\n", ship_stats.melee_dmg)),
-            11 => line.push_str(&format!("Laser Firerate: {}\n", ship_stats.ranged_speed)),
+            11 => line.push_str(&format!(
+                "Laser Charge: {} ticks\n",
+                ship_stats.ranged_speed
+            )),
             12 => line.push_str(&format!("Laser Damage: {}\n", ship_stats.ranged_dmg)),
+            13 if ship_stats.ranged_range == 0 => line.push_str("Autofire: Unarmed\n"),
+            13 => line.push_str(if enabled {
+                "Autofire: ON [F]\n"
+            } else {
+                "Autofire: OFF [F]\n"
+            }),
+            14 if ship_stats.ranged_range > 0 => {
+                line.push_str(&format!(
+                    "Priority [X]: {}\n",
+                    priority_name.unwrap_or("Auto")
+                ));
+            }
+            15 if enabled && ship_stats.ranged_range > 0 => {
+                if let Some(charge) = charge {
+                    let remaining = charge.ready_tick.saturating_sub(time.tick);
+                    line.push_str(&format!("Charging: {remaining} ticks\n"));
+                } else {
+                    line.push_str("Charge: Idle\n");
+                }
+            }
+            16 if enabled => {
+                if let Some(name) = charge.and_then(|charge| target_name(charge.target)) {
+                    line.push_str(&format!("Firing at: {name}\n"));
+                }
+            }
             _ => {}
         }
     }
@@ -654,12 +970,46 @@ pub fn update_sidebars(
 
 #[cfg(test)]
 mod tests {
+    use bevy::{
+        asset::AssetPlugin,
+        camera::{CameraProjection, RenderTargetInfo},
+        window::{PrimaryWindow, WindowResolution},
+    };
+
     use super::*;
     use crate::{
-        item_catalog::{test_item_catalog, REPAIR_KIT_ID},
-        ship_chassis::test_catalog,
-        systems::player::init_player,
+        catalog::{
+            item_catalog::{test_item_catalog, REPAIR_KIT_ID},
+            ship_chassis::test_catalog,
+        },
+        components::rendering::{MainCamera, MouseTooltip},
+        geometry::GridRay,
+        systems::{camera::fit_camera_viewport, hover_tooltip::map_tooltip, player::init_player},
     };
+
+    #[test]
+    fn terminal_uses_the_atlas_only_for_glyphs() {
+        let terminal = Terminal::default();
+        let size = Vec2::splat(terminal.tile_size as f32);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .init_asset::<TextureAtlasLayout>()
+            .insert_resource(terminal)
+            .add_systems(Startup, init_terminal);
+        app.update();
+
+        let world = app.world_mut();
+        let mut fills =
+            world.query_filtered::<&Sprite, Or<(With<BackgroundTile>, With<AnimationTile>)>>();
+        assert!(fills.iter(world).next().is_some());
+        assert!(fills
+            .iter(world)
+            .all(|sprite| { sprite.texture_atlas.is_none() && sprite.custom_size == Some(size) }));
+        let mut glyphs = world.query_filtered::<&Sprite, With<ForegroundTile>>();
+        assert!(glyphs.iter(world).next().unwrap().texture_atlas.is_some());
+    }
 
     #[test]
     fn terminal_keeps_starlight_under_ships_and_applies_highlights_last() {
@@ -672,6 +1022,8 @@ mod tests {
             MapTileType::Wormhole,
         ]);
         map.bake_starlight();
+        map.revealed_tiles.fill(true);
+        map.visible_tiles.fill(true);
         let starlight = map.starlight_color(1);
         assert_ne!(starlight, Color::BLACK);
 
@@ -681,14 +1033,22 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(map)
             .insert_resource(terminal)
+            .init_resource::<Time<Real>>()
             .add_systems(Update, render_terminal);
         let world = app.world_mut();
-        world.spawn((Text2d::default(), TopSidebar));
+        let sidebar = world.spawn((Text2d::default(), TopSidebar)).id();
         let lit_tile = world
             .spawn((
                 Sprite::default(),
                 TerminalTile { idx: lit_idx },
                 BackgroundTile,
+            ))
+            .id();
+        let lit_animation = world
+            .spawn((
+                Sprite::default(),
+                TerminalTile { idx: lit_idx },
+                AnimationTile,
             ))
             .id();
         let unlit_tile = world
@@ -711,6 +1071,18 @@ mod tests {
             .id();
 
         app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(lit_tile),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(unlit_tile),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(lit_animation),
+            Some(&Visibility::Hidden)
+        );
         assert_eq!(
             app.world().get::<Sprite>(lit_tile).unwrap().color,
             starlight
@@ -745,14 +1117,443 @@ mod tests {
             .highlight_tiles(&[(lit_idx, css::PINK.into())]);
         app.update();
         assert_eq!(
-            app.world().get::<Sprite>(lit_tile).unwrap().color,
+            app.world().get::<Sprite>(lit_animation).unwrap().color,
             css::PINK.into()
         );
+        assert_eq!(
+            app.world().get::<Visibility>(lit_animation),
+            Some(&Visibility::Inherited)
+        );
+        let world = app.world();
+        let sprite_changed_at = world
+            .entity(lit_tile)
+            .get_ref::<Sprite>()
+            .unwrap()
+            .last_changed();
+        let text_changed_at = world
+            .entity(sidebar)
+            .get_ref::<Text2d>()
+            .unwrap()
+            .last_changed();
         app.update();
+        let world = app.world();
+        assert_eq!(
+            world.get::<Visibility>(lit_animation),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            world
+                .entity(lit_tile)
+                .get_ref::<Sprite>()
+                .unwrap()
+                .last_changed(),
+            sprite_changed_at
+        );
+        assert_eq!(
+            world
+                .entity(sidebar)
+                .get_ref::<Text2d>()
+                .unwrap()
+                .last_changed(),
+            text_changed_at
+        );
         assert_eq!(
             app.world().get::<Sprite>(lit_tile).unwrap().color,
             css::BLUE.into()
         );
+        app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(lit_animation).unwrap().color,
+            Color::NONE
+        );
+    }
+
+    #[test]
+    fn fog_masks_unseen_cells_and_removes_entities_and_hover_when_sight_is_lost() {
+        let terminal = Terminal::default();
+        let (width, height) = terminal.get_screen_dim();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let remembered_cell = terminal.xy_idx(x, y);
+        let unseen_cell = terminal.xy_idx(x + 1, y);
+        let tile_size = terminal.tile_size as f32;
+        let window_size = UVec2::new(3440, 1440);
+        let scale_factor = 2.0;
+        let mut window = Window {
+            resolution: WindowResolution::new(window_size.x, window_size.y)
+                .with_scale_factor_override(scale_factor),
+            ..default()
+        };
+        // A 2560 × 1440 viewport centered on an ultrawide display with HiDPI scaling.
+        let logical_viewport_scale = (1440.0 / height as f32) / scale_factor;
+        window.set_cursor_position(Some(Vec2::new(
+            220.0 + (x as f32 + 0.5) * tile_size * logical_viewport_scale,
+            ((terminal.terminal_height - y - 1) as f32 + 0.5) * tile_size * logical_viewport_scale,
+        )));
+        let mut camera = Camera::default();
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size: window_size,
+            scale_factor,
+        });
+        let mut projection = OrthographicProjection::default_2d();
+        projection.update(width as f32, height as f32);
+        camera.computed.clip_from_view = projection.get_clip_from_view();
+
+        let mut map = Map::new(3, 1);
+        map.tiles.copy_from_slice(&[
+            MapTileType::Star(5800),
+            MapTileType::Planet,
+            MapTileType::Asteroids,
+        ]);
+        map.bake_starlight();
+        let remembered_light = map.starlight_color(1);
+        assert_ne!(map.starlight_color(2), Color::BLACK);
+        map.revealed_tiles[1] = true;
+        map.visible_tiles[1] = true;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Font>()
+            .init_asset_loader::<bevy::text::FontLoader>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(terminal)
+            .add_systems(
+                Update,
+                (fit_camera_viewport, map_tooltip, render_terminal).chain(),
+            );
+        let world = app.world_mut();
+        let window = world.spawn((window, PrimaryWindow)).id();
+        let camera = world
+            .spawn((MainCamera, camera, GlobalTransform::IDENTITY))
+            .id();
+        world.spawn((Text2d::default(), TopSidebar));
+        let ship = world
+            .spawn((
+                Position { x: 1, y: 0 },
+                GameName {
+                    name: "Pirate".to_owned(),
+                    l_name: None,
+                },
+                Renderable {
+                    glyph: 'p',
+                    fg: Color::WHITE,
+                    bg: Some(css::BLUE.into()),
+                    render_order: 0,
+                },
+            ))
+            .id();
+        map.tile_content[1].push(ship);
+        world.insert_resource(map);
+
+        app.update();
+        let world = app.world_mut();
+        let viewport = world
+            .get::<Camera>(camera)
+            .unwrap()
+            .viewport
+            .as_ref()
+            .unwrap();
+        assert_eq!(viewport.physical_size, UVec2::new(2560, 1440));
+        assert_eq!(viewport.physical_position, UVec2::new(440, 0));
+        let terminal = world.resource::<Terminal>();
+        assert_eq!(
+            terminal.foreground_tiles[remembered_cell].0,
+            char_to_cp437('p')
+        );
+        assert_eq!(
+            terminal.animation_tiles[remembered_cell],
+            Some(css::PINK.into())
+        );
+        assert_eq!(terminal.foreground_tiles[unseen_cell].0, char_to_cp437(' '));
+        assert_eq!(terminal.background_tiles[unseen_cell].1, Some(Color::BLACK));
+        let mut tooltips = world.query_filtered::<&Text2d, With<MouseTooltip>>();
+        assert_eq!(tooltips.single(world).unwrap().0, "Pirate");
+
+        let cursor = world.get::<Window>(window).unwrap().cursor_position();
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(200.0, 100.0)));
+        app.update();
+        assert!(tooltips.iter(app.world()).next().is_none());
+        let world = app.world_mut();
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(cursor);
+
+        world.resource_mut::<Map>().visible_tiles[1] = false;
+        world
+            .resource_mut::<Terminal>()
+            .highlight_tiles(&[(remembered_cell, css::PINK.into())]);
+        app.update();
+
+        let world = app.world();
+        let terminal = world.resource::<Terminal>();
+        assert_eq!(
+            terminal.foreground_tiles[remembered_cell],
+            (
+                char_to_cp437('O'),
+                Some(dim_remembered_color(css::SEA_GREEN.into()))
+            )
+        );
+        assert_eq!(
+            terminal.background_tiles[remembered_cell].1,
+            Some(dim_remembered_color(remembered_light))
+        );
+        assert_eq!(terminal.animation_tiles[remembered_cell], None);
+        assert!(tooltips.iter(world).next().is_none());
+    }
+
+    #[test]
+    fn combat_effects_share_cells_with_ships_and_animate_in_real_time() {
+        let mut map = Map::new(3, 1);
+        map.tiles.fill(MapTileType::Space);
+        map.revealed_tiles.fill(true);
+        map.visible_tiles.fill(true);
+        let terminal = Terminal::default();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let cell = terminal.xy_idx(x, y);
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(terminal)
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, render_terminal);
+        let world = app.world_mut();
+        world.spawn((Text2d::default(), TopSidebar));
+        let (_, stats, _, _) = test_catalog(1000)
+            .get(crate::catalog::ship_chassis::INITIAL_PLAYER_CHASSIS)
+            .unwrap()
+            .spawn_components();
+        let position = Position { x: 1, y: 0 };
+        let target = world
+            .spawn((
+                Ship,
+                stats,
+                position.clone(),
+                Renderable {
+                    glyph: 'p',
+                    fg: Color::WHITE,
+                    bg: None,
+                    render_order: 0,
+                },
+            ))
+            .id();
+        let observer = world
+            .spawn(TargetHighlight {
+                target,
+                expires_at: Duration::from_secs(3),
+            })
+            .id();
+        let origin = Position { x: 0, y: 0 };
+        let shot_color = LinearRgba::rgb(0.13, 0.55, 1.0);
+        let mut trail = ProjectileTrail::new(shot_color, &origin, &position);
+        trail.record(origin.clone());
+        let muzzle = world
+            .spawn(MuzzleFlash {
+                position: origin.clone(),
+                color: shot_color,
+                started_at: Duration::ZERO,
+            })
+            .id();
+        let projectile = world
+            .spawn((
+                position.clone(),
+                Projectile {
+                    target,
+                    shooter_name: "Test ship".to_owned(),
+                    ray: GridRay::toward(&origin, &position),
+                    remaining_range: 2,
+                    tiles_per_tick: 1,
+                    damage: 1,
+                },
+                trail,
+            ))
+            .id();
+
+        app.update();
+        let terminal = app.world().resource::<Terminal>();
+        let bright = terminal.projectile_tiles[cell].marks[0].unwrap();
+        assert_eq!(bright.glyph, char_to_cp437('•'));
+        assert_eq!(bright.color.to_linear(), shot_color);
+        assert_eq!(
+            terminal.projectile_tiles[cell - 1].marks[0].unwrap().glyph,
+            char_to_cp437('·')
+        );
+        assert_eq!(
+            terminal.animation_tiles[cell - 1],
+            Some(shot_color.with_alpha(MUZZLE_FLASH_OPACITY).into())
+        );
+        assert_eq!(terminal.foreground_tiles[cell].0, char_to_cp437('p'));
+        assert_eq!(terminal.animation_tiles[cell], Some(TARGET_HIGHLIGHT_COLOR));
+
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(125));
+        app.world_mut().get_mut::<Position>(target).unwrap().x = 2;
+        app.world_mut().resource_mut::<Map>().visible_tiles[0] = false;
+        app.update();
+        let terminal = app.world().resource::<Terminal>();
+        let dim = terminal.projectile_tiles[cell].marks[0]
+            .unwrap()
+            .color
+            .to_linear();
+        assert!(dim.red > 0.0);
+        assert!(dim.red < bright.color.to_linear().red);
+        assert!(terminal.projectile_tiles[cell - 1].marks[0].is_none());
+        assert_eq!(terminal.animation_tiles[cell - 1], None);
+        assert_eq!(terminal.animation_tiles[cell], None);
+        assert_eq!(
+            terminal.animation_tiles[cell + 1],
+            Some(TARGET_HIGHLIGHT_COLOR)
+        );
+
+        let world = app.world_mut();
+        let started_at = world.resource::<Time<Real>>().elapsed();
+        let flash = world
+            .spawn(ImpactFlash {
+                position,
+                started_at,
+                impacts: vec![ImpactKind::Shield, ImpactKind::Hull],
+            })
+            .id();
+        app.update();
+        let tile = &app.world().resource::<Terminal>().projectile_tiles[cell];
+        let color = tile.impact.unwrap();
+        assert!(color.to_linear().blue > color.to_linear().red);
+        assert_eq!(tile.marks[0].unwrap().glyph, char_to_cp437('•'));
+
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(IMPACT_COLOR_INTERVAL);
+        app.update();
+        assert!(app.world().get_entity(muzzle).is_err());
+        let color = app.world().resource::<Terminal>().projectile_tiles[cell]
+            .impact
+            .unwrap();
+        assert!(color.to_linear().red > color.to_linear().blue);
+
+        let world = app.world_mut();
+        let now = world.resource::<Time<Real>>().elapsed();
+        world
+            .entity_mut(projectile)
+            .remove::<(Projectile, Position)>();
+        world
+            .get_mut::<ProjectileTrail>(projectile)
+            .unwrap()
+            .fade_started_at = Some(now);
+        world.resource_mut::<Map>().visible_tiles[0] = true;
+        app.update();
+        assert!(app.world().resource::<Terminal>().projectile_tiles[cell - 1].marks[0].is_some());
+
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_secs(3));
+        app.update();
+        let world = app.world();
+        assert!(world.get_entity(flash).is_ok());
+        assert!(world.resource::<Terminal>().projectile_tiles[cell]
+            .impact
+            .is_some());
+        assert!(world.get_entity(projectile).is_err());
+        assert!(world.get::<TargetHighlight>(observer).is_none());
+        assert_eq!(world.resource::<Terminal>().animation_tiles[cell + 1], None);
+    }
+
+    #[test]
+    fn opposing_projectiles_draw_both_heads_and_keep_their_trails_offset() {
+        let mut map = Map::new(3, 1);
+        map.tiles.fill(MapTileType::Space);
+        map.revealed_tiles.fill(true);
+        map.visible_tiles.fill(true);
+        let terminal = Terminal::default();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let center = terminal.xy_idx(x, y);
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(terminal)
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, render_terminal);
+        let world = app.world_mut();
+        let target = world.spawn((Text2d::default(), TopSidebar)).id();
+        let position = Position { x: 1, y: 0 };
+        let mut shots = Vec::new();
+        for (x, color) in [(0, LinearRgba::BLUE), (2, LinearRgba::rgb(1.0, 0.5, 0.0))] {
+            let origin = Position { x, y: 0 };
+            let mut trail = ProjectileTrail::new(color, &origin, &position);
+            trail.record(origin.clone());
+            shots.push(
+                world
+                    .spawn((
+                        Projectile {
+                            target,
+                            shooter_name: "Test ship".to_owned(),
+                            ray: GridRay::toward(&origin, &position),
+                            remaining_range: 2,
+                            tiles_per_tick: 1,
+                            damage: 1,
+                        },
+                        position.clone(),
+                        trail,
+                    ))
+                    .id(),
+            );
+        }
+        let mut lanes = Vec::new();
+        for idx in [center - 1, center, center + 1] {
+            lanes.push([0, 1].map(|lane| {
+                world
+                    .spawn((
+                        Sprite::default(),
+                        Anchor::CENTER,
+                        TerminalTile { idx },
+                        ProjectileTile::Flight(lane),
+                    ))
+                    .id()
+            }));
+        }
+
+        app.update();
+        let world = app.world();
+        for (sprite, anchor) in lanes[1].map(|entity| {
+            (
+                world.get::<Sprite>(entity).unwrap(),
+                world.get::<Anchor>(entity).unwrap(),
+            )
+        }) {
+            // Blue travels east (positive anchor moves it down); amber travels west.
+            let expected = if sprite.color.to_linear().blue > 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            assert_ne!(sprite.color, Color::NONE);
+            assert_eq!(anchor.0, Vec2::new(0.0, expected * PROJECTILE_LANE_OFFSET));
+        }
+        assert_eq!(
+            world.get::<Anchor>(lanes[0][0]).unwrap().0.y,
+            PROJECTILE_LANE_OFFSET
+        );
+        assert_eq!(
+            world.get::<Anchor>(lanes[2][0]).unwrap().0.y,
+            -PROJECTILE_LANE_OFFSET
+        );
+
+        let world = app.world_mut();
+        world.get_mut::<Position>(shots[1]).unwrap().x = 0;
+        app.update();
+        let world = app.world();
+        let terminal = world.resource::<Terminal>();
+        let [Some(head), Some(trail)] = terminal.projectile_tiles[center - 1].marks else {
+            panic!("the westbound head and eastbound trail should both be visible");
+        };
+        assert_eq!(head.glyph, char_to_cp437('•'));
+        assert_eq!(trail.glyph, char_to_cp437('·'));
+
+        app.world_mut().despawn(shots[1]);
+        app.update();
+        let world = app.world();
+        assert_eq!(*world.get::<Anchor>(lanes[1][0]).unwrap(), Anchor::CENTER);
+        assert_eq!(world.get::<Sprite>(lanes[1][1]).unwrap().color, Color::NONE);
     }
 
     #[test]

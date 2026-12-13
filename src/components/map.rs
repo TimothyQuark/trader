@@ -9,6 +9,22 @@ use crate::systems::map::{Map, MapTileType};
 #[derive(Component)]
 pub struct BlockTile {}
 
+/// Circular detection range in map tiles.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisionRange {
+    pub radius: u32,
+}
+
+impl VisionRange {
+    /// Includes the boundary of the circle; terrain and occupancy do not affect it.
+    pub fn contains(&self, origin: &Position, target: &Position) -> bool {
+        let dx = u128::from(origin.x.abs_diff(target.x));
+        let dy = u128::from(origin.y.abs_diff(target.y));
+        let radius = u128::from(self.radius);
+        dx * dx + dy * dy <= radius * radius
+    }
+}
+
 /// Component that describes xy position on the Map
 #[derive(Component, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Position {
@@ -59,5 +75,23 @@ impl Position {
         .filter(|p| map.tiles[map.xy_idx(p.x, p.y)] == maptile)
         .collect();
         list
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vision_range_is_an_inclusive_circle() {
+        let origin = Position { x: 10, y: 10 };
+        let range = VisionRange { radius: 5 };
+
+        assert!(range.contains(&origin, &origin));
+        assert!(range.contains(&origin, &Position { x: 15, y: 10 }));
+        assert!(range.contains(&origin, &Position { x: 7, y: 14 }));
+        assert!(!range.contains(&origin, &Position { x: 14, y: 14 }));
+        assert!(!range.contains(&origin, &Position { x: 16, y: 10 }));
+        assert!(!VisionRange { radius: 0 }.contains(&origin, &Position { x: 11, y: 10 }));
     }
 }

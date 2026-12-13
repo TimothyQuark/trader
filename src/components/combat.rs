@@ -2,10 +2,7 @@
 
 use bevy::prelude::*;
 
-use super::{
-    common::GameName,
-    ships::{Ship, ShipStats},
-};
+use crate::geometry::GridRay;
 
 /// Component that identifies if an entity wants to attack another entity
 #[derive(Component)]
@@ -13,53 +10,71 @@ pub struct WantsToMelee {
     pub target: Entity,
 }
 
-/// Damage recorded against a ship for the damage system to apply.
+/// Player preferences and the last target acquired by autofire.
 #[derive(Component)]
-pub struct SufferDamage {
-    amount: Vec<u32>, // Do not directly add to this vector, use new_damage instead
+pub(crate) struct PlayerAutofire {
+    pub enabled: bool,
+    pub priority: Option<Entity>,
+    pub last_target: Option<Entity>,
 }
 
-impl SufferDamage {
-    /// Appends a hit to the victim's pending damage or queues a new damage component.
-    pub fn new_damage(
-        commands: &mut Commands,
-        query: &mut Query<(&ShipStats, Option<&mut SufferDamage>, &GameName), With<Ship>>,
-        victim: Entity,
-        dmg: u32,
-    ) {
-        // info!("Entity {} is taking damage!", victim.index());
-
-        // Check for entity, panic if not found
-        if let Ok((_, opt, _)) = query.get_mut(victim) {
-            // Check if entity has SufferDamage component
-            if let Some(mut suffering) = opt {
-                debug!("Entity {} is taking dmg again this turn!", victim.index());
-                suffering.amount.push(dmg);
-            } else {
-                debug!(
-                    "Entity {} is taking dmg for first time this turn",
-                    victim.index()
-                );
-                commands
-                    .entity(victim)
-                    .insert(SufferDamage { amount: vec![dmg] });
-            }
-        } else {
-            // TODO: should this really be a panic?
-            error!(
-                "Entity {} suffering damage, but does not exist!",
-                victim.index()
-            );
-            panic!(
-                "Entity {} suffering damage, but does not exist!",
-                victim.index()
-            )
+impl Default for PlayerAutofire {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            priority: None,
+            last_target: None,
         }
     }
+}
 
-    /// Returns the total damage recorded on this component.
-    pub fn sum_dmg(&self) -> u32 {
-        return self.amount.iter().sum::<u32>();
+/// A ship's current autofire target and the tick when its shot is ready.
+#[derive(Component)]
+pub(crate) struct RangedCharge {
+    pub target: Entity,
+    pub ready_tick: u64,
+}
+
+/// A launched shot that can hit only its designated target.
+#[derive(Component)]
+pub(crate) struct Projectile {
+    pub target: Entity,
+    pub shooter_name: String,
+    pub ray: GridRay,
+    pub remaining_range: u32,
+    pub tiles_per_tick: u32,
+    pub damage: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HitKind {
+    Melee,
+    Ranged,
+}
+
+/// One hit queued for the damage phase. Melee damage is already reduced by armor.
+pub struct PendingHit {
+    /// The attacker for melee hits or the projectile for ranged hits.
+    pub source: Entity,
+    pub target: Entity,
+    pub attacker_name: String,
+    pub kind: HitKind,
+    pub damage: u32,
+}
+
+/// All hits queued during the current combat phase.
+#[derive(Resource, Default)]
+pub struct PendingHits(Vec<PendingHit>);
+
+impl PendingHits {
+    pub fn push(&mut self, hit: PendingHit) {
+        self.0.push(hit);
+    }
+
+    /// Order hits independently of producer and query iteration order.
+    pub fn drain(&mut self) -> impl Iterator<Item = PendingHit> + '_ {
+        self.0.sort_by_key(|hit| (hit.target, hit.source));
+        self.0.drain(..)
     }
 }
 
@@ -67,5 +82,5 @@ impl SufferDamage {
 #[allow(dead_code)]
 #[derive(Component)]
 pub struct HealDamage {
-    amount: Vec<u32>, // Do not directly add to this vector, use new_damage instead
+    amount: Vec<u32>,
 }

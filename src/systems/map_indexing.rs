@@ -1,16 +1,21 @@
 //! Rebuilds the tile-to-entity index and movement blockers from entity positions.
+//! This system should be called whenever an entity moves, is created, or is destroyed. It should also be called when the map changes.
 
 use bevy::prelude::*;
 
 use super::map::Map;
-use crate::components::map::{BlockTile, Position};
+use crate::components::{
+    combat::Projectile,
+    map::{BlockTile, Position},
+};
 
-/// System which updates important aspects of the map every frame,
-/// such as which tiles are blocked, which contain Entities etc.
+/// Refreshes tile occupancy and blockers at turn phase boundaries.
 pub fn map_indexing(
     mut map: ResMut<Map>,
-    mut query: Query<(Entity, &Position, Option<&BlockTile>), With<Position>>,
+    mut query: Query<(Entity, &Position, Option<&BlockTile>), Without<Projectile>>,
 ) {
+    debug!("---------- Map indexing running ----------");
+
     // Update which tiles are blocked (based on map tiles and entities)
     // populate_blocked will reset blocked_tiles to only consider map tiles
     map.populate_blocked();
@@ -29,5 +34,5 @@ pub fn map_indexing(
         map.tile_content[idx].push(entity);
     }
 
-    // TODO: Calculate revealed tiles
+    // TODO: In the future this system might be called whenever the map is dirty after leaving a system, or after a ship moves. Currently it is explicitly called in scheduling chains in main.rs.
 }

@@ -20,6 +20,8 @@ pub mod pirate_ai;
 
 pub mod melee;
 
+pub(crate) mod ranged;
+
 pub mod damage_system;
 
 pub mod hover_tooltip;

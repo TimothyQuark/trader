@@ -9,6 +9,7 @@ use super::{
     time::GameTime,
 };
 use crate::{
+    catalog::{faction_catalog::FactionCatalog, item_catalog::ItemCatalog},
     components::{
         combat::WantsToMelee,
         inventory::{Debris, Inventory, WreckSearchState},
@@ -16,8 +17,6 @@ use crate::{
         ships::{Faction, Player, Ship, ShipStats},
         timers::WaitTimer,
     },
-    faction_catalog::FactionCatalog,
-    item_catalog::ItemCatalog,
     spawner::{debris_appearance, wreck_appearance},
     AppState,
 };
@@ -42,6 +41,13 @@ enum PlayerAction {
     SearchWreck,
     OpenInventoryMenu, // Player enters the inventory menu
     EnterWormhole,     // Player tries to enter wormhole and go to next level
+}
+
+/// Quits from the map, including while automatic turns are running.
+pub(crate) fn quit_from_map(mut exit: MessageWriter<AppExit>) {
+    debug!("---------- Quitting from the map ----------");
+
+    exit.write(AppExit::Success);
 }
 
 /// Handles keyboard input while the player can act and charges time for in-world actions.
@@ -312,10 +318,11 @@ fn try_enter_location(
 mod tests {
     use super::*;
     use crate::{
+        catalog::{
+            faction_catalog::test_faction_catalog, item_catalog::test_item_catalog,
+            ship_chassis::test_catalog,
+        },
         components::map::BlockTile,
-        faction_catalog::test_faction_catalog,
-        item_catalog::test_item_catalog,
-        ship_chassis::test_catalog,
         systems::{map_indexing::map_indexing, player::init_player},
     };
 

@@ -166,7 +166,9 @@ jobs:
         run: |
           mkdir -p "dist/$PACKAGE_NAME/licenses"
           cp "$CARGO_TARGET_DIR/$TARGET/release/$EXECUTABLE" "dist/$PACKAGE_NAME/"
-          git archive HEAD assets | tar -xf - -C "dist/$PACKAGE_NAME"
+          # Container jobs can see the runner's checkout as owned by a different user.
+          git -c safe.directory="$GITHUB_WORKSPACE" archive HEAD assets |
+            tar -xf - -C "dist/$PACKAGE_NAME"
           cp LICENSE THIRD_PARTY_NOTICES.md "dist/$PACKAGE_NAME/"
           cp notices/DEPENDENCY_LICENSES.txt notices/FiraMono-LICENSE.txt "dist/$PACKAGE_NAME/licenses/"
 
