@@ -11,6 +11,7 @@ use serde::Deserialize;
 use super::catalog_file::{Catalog, Validation};
 use crate::components::{
     inventory::Inventory,
+    map::VisionRange,
     ships::{ShipChassis, ShipStats},
 };
 
@@ -24,18 +25,24 @@ pub(crate) struct ChassisFile {
     chassis: Vec<ChassisDefinition>,
 }
 
-/// Base stats and cargo capacity for one named ship chassis.
+/// Base stats, vision radius, and cargo capacity for one named ship chassis.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChassisDefinition {
     pub id: String,
     pub cargo_capacity: u32,
+    #[serde(default = "default_vision_radius")]
+    pub vision_radius: u32,
     pub stats: ChassisStats,
+}
+
+fn default_vision_radius() -> u32 {
+    8
 }
 
 impl ChassisDefinition {
     /// Initializes a fresh ship with full health and shields and an empty cargo hold.
-    pub fn spawn_components(&self) -> (ShipChassis, ShipStats, Inventory) {
+    pub fn spawn_components(&self) -> (ShipChassis, ShipStats, Inventory, VisionRange) {
         let stats = &self.stats;
         (
             ShipChassis(self.id.clone()),
@@ -55,6 +62,9 @@ impl ChassisDefinition {
                 ranged_dmg: stats.ranged_dmg,
             },
             Inventory::with_capacity(self.cargo_capacity),
+            VisionRange {
+                radius: self.vision_radius,
+            },
         )
     }
 }
@@ -189,12 +199,14 @@ mod tests {
             )
             .replace("starting_fuel = 100", "starting_fuel = 41")
             .replace("max_health = 3", "max_health = 14")
-            .replace("max_shields = 0", "max_shields = 6");
+            .replace("max_shields = 0", "max_shields = 6")
+            .replace("[chassis.stats]", "vision_radius = 10\n[chassis.stats]");
         let small = ENTRY.replace("test_chassis", SMALL_PIRATE_CHASSIS);
         let big = ENTRY
             .replace("test_chassis", BIG_PIRATE_CHASSIS)
             .replace("cargo_capacity = 75", "cargo_capacity = 120")
-            .replace("max_health = 3", "max_health = 8");
+            .replace("max_health = 3", "max_health = 8")
+            .replace("[chassis.stats]", "vision_radius = 7\n[chassis.stats]");
 
         ShipChassisCatalog::parse(&format!("{player}\n{small}\n{big}")).unwrap()
     }

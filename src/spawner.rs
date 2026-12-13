@@ -112,7 +112,7 @@ fn spawn_ship(
 ) {
     let mut rng = StdRng::from_rng(&mut rand::rng());
 
-    let (chassis, stats, mut cargo) = chassis
+    let (chassis, stats, mut cargo, vision_range) = chassis
         .get(&ship.chassis)
         .unwrap_or_else(|| panic!("missing validated ship chassis {:?}", ship.chassis))
         .spawn_components();
@@ -148,7 +148,7 @@ fn spawn_ship(
         .insert(BlockTile {})
         .insert(WaitTimer { turns: 0 })
         .insert(Name::new(ship.name.clone()))
-        .insert((chassis, stats, cargo));
+        .insert((chassis, stats, cargo, vision_range));
 }
 
 /// Returns the glyph, color, and names for ordinary or looted debris.
@@ -253,7 +253,10 @@ mod tests {
             item_catalog::{test_item_catalog, REPAIR_KIT_ID},
             ship_chassis::test_catalog,
         },
-        components::ships::{Faction, ShipAi, ShipChassis, ShipStats},
+        components::{
+            map::VisionRange,
+            ships::{Faction, ShipAi, ShipChassis, ShipStats},
+        },
     };
 
     #[test]
@@ -338,12 +341,17 @@ mod tests {
             &Inventory,
             &Faction,
             &ShipAi,
+            &VisionRange,
         ), With<Ship>>();
         let mut ships: Vec<_> = spawned.iter(world).collect();
         ships.sort_by_key(|(position, ..)| position.x);
         assert_eq!(ships.len(), 2);
-        let (_, _, escort_renderable, _, _, escort_cargo, escort_faction, escort_ai) = ships[0];
-        let (_, _, raider_renderable, _, _, raider_cargo, raider_faction, raider_ai) = ships[1];
+        let (_, _, escort_renderable, _, _, escort_cargo, escort_faction, escort_ai, escort_vision) =
+            ships[0];
+        let (_, _, raider_renderable, _, _, raider_cargo, raider_faction, raider_ai, raider_vision) =
+            ships[1];
+        assert_eq!(escort_vision.radius, 8);
+        assert_eq!(raider_vision.radius, 7);
         assert_eq!(
             (escort_faction.0.as_str(), *escort_ai),
             ("traders", ShipAi::Passive)

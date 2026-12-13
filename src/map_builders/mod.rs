@@ -169,7 +169,7 @@ mod tests {
         },
         components::{
             inventory::{Debris, Inventory, WreckSearchState},
-            map::BlockTile,
+            map::{BlockTile, VisionRange},
             ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
@@ -234,7 +234,12 @@ mod tests {
         register_turn_systems(&mut app);
         let player = app
             .world_mut()
-            .spawn((Player, Position { x: 0, y: 0 }, WaitTimer { turns: 0 }))
+            .spawn((
+                Player,
+                Position { x: 0, y: 0 },
+                WaitTimer { turns: 0 },
+                VisionRange { radius: 2 },
+            ))
             .id();
         app.update();
         (app, player)
@@ -249,18 +254,22 @@ mod tests {
     }
 
     #[test]
-    fn turn_phases_refresh_the_index_and_idle_frames_leave_it_untouched() {
+    fn turn_phases_refresh_index_and_visibility_without_work_during_idle_frames() {
         let (mut app, player) = map_test_app();
         let world = app.world();
         let position = world.get::<Position>(player).unwrap();
         let map = world.resource::<Map>();
-        assert!(map.tile_content[map.xy_idx(position.x, position.y)].contains(&player));
+        let start = map.xy_idx(position.x, position.y);
+        assert!(map.tile_content[start].contains(&player));
+        assert!(map.visible_tiles[start]);
+        assert_eq!(map.revealed_tiles, map.visible_tiles);
+        let initial_visibility = map.visible_tiles.clone();
 
         app.update(); // IncrementTime
         app.update(); // AwaitingInput
         let world = app.world();
         let tick = world.resource::<GameTime>().tick;
-        let index_changed = world.get_resource_ref::<Map>().unwrap().last_changed();
+        let map_changed = world.get_resource_ref::<Map>().unwrap().last_changed();
 
         for _ in 0..3 {
             app.update();
@@ -274,7 +283,7 @@ mod tests {
         assert_eq!(world.resource::<GameTime>().tick, tick);
         assert_eq!(
             world.get_resource_ref::<Map>().unwrap().last_changed(),
-            index_changed
+            map_changed
         );
 
         // Simulate the movement and state request made by player_input.
@@ -290,9 +299,22 @@ mod tests {
             .set(AppState::RunAI);
         app.update();
 
-        let map = app.world().resource::<Map>();
+        let world = app.world();
+        let map = world.resource::<Map>();
         assert!(!map.tile_content[map.xy_idx(old_position.x, old_position.y)].contains(&player));
         assert!(map.tile_content[map.xy_idx(new_position.x, new_position.y)].contains(&player));
+        assert_ne!(map.visible_tiles, initial_visibility);
+        let range = world.get::<VisionRange>(player).unwrap();
+        for (idx, was_visible) in initial_visibility.into_iter().enumerate() {
+            let (x, y) = map.idx_xy(idx);
+            let position = Position {
+                x: x as i32,
+                y: y as i32,
+            };
+            let in_range = range.contains(&new_position, &position);
+            assert_eq!(map.visible_tiles[idx], in_range);
+            assert_eq!(map.revealed_tiles[idx], in_range || was_visible);
+        }
     }
 
     #[test]
@@ -314,6 +336,10 @@ mod tests {
             let world = app.world_mut();
             assert_eq!(world.resource::<RunProgress>().depth, depth);
             assert!(world.contains_resource::<MapOverride>());
+            let position = world.get::<Position>(player).unwrap();
+            let map = world.resource::<Map>();
+            assert!(map.visible_tiles[map.xy_idx(position.x, position.y)]);
+            assert_eq!(map.revealed_tiles, map.visible_tiles);
             let ambush = world
                 .query_filtered::<Entity, With<PendingAmbush>>()
                 .single(world)

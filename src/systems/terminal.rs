@@ -27,6 +27,7 @@ use crate::{
 const BACKGROUND_LAYER: f32 = 1.0;
 const FOREGROUND_LAYER: f32 = 2.0;
 pub const TEXT_LAYER: f32 = 3.0; // Use in other systems, kept here for organization
+const REMEMBERED_BRIGHTNESS: f32 = 0.25;
 
 /// Resource that holds log entries of the game, which are printed to the bottom of the screen
 #[derive(Resource, Default)]
@@ -193,6 +194,23 @@ impl Terminal {
         let term_y_idx = map_y_idx + self.bottom_sidebar_height;
         let term_x_idx = map_x_idx;
         (term_x_idx, term_y_idx)
+    }
+
+    fn map_view_size(&self) -> (u32, u32) {
+        (
+            self.terminal_width - self.right_sidebar_width,
+            self.terminal_height - self.top_sidebar_height - self.bottom_sidebar_height,
+        )
+    }
+
+    /// Returns the map tile at a terminal cell, excluding sidebars and unused cells.
+    pub(crate) fn map_tile_at(&self, map: &Map, x: u32, y: u32) -> Option<usize> {
+        let y = y.checked_sub(self.bottom_sidebar_height)?;
+        let (width, height) = self.map_view_size();
+        if x >= width.min(map.width) || y >= height.min(map.height) {
+            return None;
+        }
+        Some(map.xy_idx(x as i32, y as i32))
     }
 
     /// Tell the Terminal to highlight terminal tiles in next frame\
@@ -404,6 +422,40 @@ pub fn init_terminal(
     }
 }
 
+fn terrain_appearance(map: &Map, idx: usize, x: u32, y: u32) -> (usize, Color, Color) {
+    let (glyph, foreground, background) = match map.tiles[idx] {
+        MapTileType::Space => (' ', Color::WHITE, map.starlight_color(idx)),
+        MapTileType::Wall => {
+            return (
+                wall_glyph(map, x as i32, y as i32) as usize,
+                css::BLUE.into(),
+                Color::BLACK,
+            );
+        }
+        MapTileType::Placeholder => ('↓', css::GREEN.into(), Color::BLACK),
+        MapTileType::Planet => ('O', css::SEA_GREEN.into(), map.starlight_color(idx)),
+        MapTileType::Moon => ('o', css::GREEN.into(), map.starlight_color(idx)),
+        MapTileType::Wormhole => ('Ω', css::PURPLE.into(), Color::BLACK),
+        MapTileType::Star(_) => ('$', css::YELLOW.into(), map.starlight_color(idx)),
+        MapTileType::Asteroids => (
+            'A',
+            Srgba::hex("#918A80").expect("valid asteroid color").into(),
+            map.starlight_color(idx),
+        ),
+    };
+    (char_to_cp437(glyph), foreground, background)
+}
+
+fn dim_remembered_color(color: Color) -> Color {
+    let linear = color.to_linear();
+    Color::linear_rgba(
+        linear.red * REMEMBERED_BRIGHTNESS,
+        linear.green * REMEMBERED_BRIGHTNESS,
+        linear.blue * REMEMBERED_BRIGHTNESS,
+        linear.alpha,
+    )
+}
+
 /// Composites terrain, entities, and highlights in that order, then updates sprites and text.
 pub fn render_terminal(
     // mut commands: Commands,
@@ -423,6 +475,8 @@ pub fn render_terminal(
         Query<(&mut Text2d, &BottomSidebarLine)>,
     )>,
 ) {
+    trace!("---------- Rendering terminal ----------");
+
     // Update text of the top sidebar
     p.p1().single_mut().unwrap().0 = terminal.top_sidebar_text.clone();
 
@@ -440,81 +494,35 @@ pub fn render_terminal(
         }
     }
 
-    // Update the contents of the tile layers (foreground_tiles and background_tiles) stored in the Terminal
-    // that are used to render the map. By default, the map renders background to black
-    for (map_idx, &map_tile) in map.tiles.iter().enumerate() {
-        // let (map_x_idx, map_y_idx) = map.idx_xy(map_idx as u32);
+    // Reset both layers so unseen or unused cells cannot retain old glyphs or highlights.
+    let (view_width, view_height) = terminal.map_view_size();
+    let space_glyph = char_to_cp437(' ');
+    let background_glyph = char_to_cp437('█');
+    let bottom = terminal.bottom_sidebar_height;
+    for y in bottom..bottom + view_height {
+        let start = terminal.xy_idx(0, y);
+        let end = start + view_width as usize;
+        terminal.foreground_tiles[start..end].fill((space_glyph, Some(Color::WHITE)));
+        terminal.background_tiles[start..end].fill((background_glyph, Some(Color::BLACK)));
+    }
 
-        // Shift map_y_idx up so it is not covered by the game log. Nothing need to
-        // be done with map_x_idx for now.
-        let (map_x_idx, map_y_idx) = map.idx_xy(map_idx);
-        let (term_x_idx, term_y_idx) = terminal.map_coord_to_term_coord(map_x_idx, map_y_idx);
-
-        if term_x_idx < (terminal.terminal_width - terminal.right_sidebar_width)
-            && term_y_idx < terminal.terminal_height - terminal.top_sidebar_height
-            && term_y_idx >= terminal.bottom_sidebar_height
-        {
-            // println!("map_idx: {}, map_x_idx: {}, map_y_idx: {}", map_idx, map_x_idx, map_y_idx);
-
-            // Convert map_idx to terminal_idx
-            let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
-
-            // Determine the correct glyph and color to show for the foreground_tiles
-            // Many tiles change background based on other factors, such as starlight
-            match map_tile {
-                MapTileType::Space => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(' ');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(Color::WHITE);
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Wall => {
-                    // Wall tiles change based on their neighbors
-                    terminal.foreground_tiles[terminal_idx].0 =
-                        wall_glyph(&map, map_x_idx as i32, map_y_idx as i32) as usize;
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::BLUE.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Placeholder => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('↓');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Planet => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('O');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::SEA_GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Moon => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('o');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::GREEN.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Wormhole => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('Ω');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::PURPLE.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(Color::BLACK);
-                }
-                MapTileType::Star(_) => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('$');
-                    terminal.foreground_tiles[terminal_idx].1 = Some(css::YELLOW.into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
-                MapTileType::Asteroids => {
-                    terminal.foreground_tiles[terminal_idx].0 = char_to_cp437('A');
-                    // terminal.foreground_tiles[terminal_idx].1 = Some(css::SILVER.into());
-                    terminal.foreground_tiles[terminal_idx].1 =
-                        Some(Srgba::hex("#918A80").expect("valid asteroid color").into());
-                    terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
-                    terminal.background_tiles[terminal_idx].1 = Some(map.starlight_color(map_idx));
-                }
+    let map_width = map.width.min(view_width);
+    let map_height = map.height.min(view_height);
+    for y in 0..map_height {
+        for x in 0..map_width {
+            let map_idx = map.xy_idx(x as i32, y as i32);
+            if !map.revealed_tiles[map_idx] {
+                continue;
             }
+            let (glyph, mut foreground, mut background) = terrain_appearance(&map, map_idx, x, y);
+            if !map.visible_tiles[map_idx] {
+                foreground = dim_remembered_color(foreground);
+                background = dim_remembered_color(background);
+            }
+            let (term_x, term_y) = terminal.map_coord_to_term_coord(x, y);
+            let terminal_idx = terminal.xy_idx(term_x, term_y);
+            terminal.foreground_tiles[terminal_idx] = (glyph, Some(foreground));
+            terminal.background_tiles[terminal_idx] = (background_glyph, Some(background));
         }
     }
 
@@ -524,29 +532,43 @@ pub fn render_terminal(
     Sort Renderable entities by their render order. The lower the render order, the
     higher the priority (Player has priority 0)
      */
-    let mut data = r_query.iter().collect::<Vec<_>>();
-    data.sort_by(|&a, &b| b.0.render_order.cmp(&a.0.render_order));
-    for (renderable, position) in data.iter() {
-        // Calculate terminal coords and index
-        let (term_x_idx, term_y_idx) =
-            terminal.map_coord_to_term_coord(position.x as u32, position.y as u32);
-        let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
-
+    let mut data: Vec<_> = r_query
+        .iter()
+        .filter_map(|(renderable, position)| {
+            let (x, y) = (position.x as u32, position.y as u32);
+            if x >= map_width
+                || y >= map_height
+                || !map.visible_tiles[map.xy_idx(position.x, position.y)]
+            {
+                return None;
+            }
+            let (term_x, term_y) = terminal.map_coord_to_term_coord(x, y);
+            Some((renderable, terminal.xy_idx(term_x, term_y)))
+        })
+        .collect();
+    data.sort_by(|a, b| b.0.render_order.cmp(&a.0.render_order));
+    for (renderable, terminal_idx) in data {
         // Update foreground tiles. Overwrites what the map rendered
         terminal.foreground_tiles[terminal_idx].0 = char_to_cp437(renderable.glyph);
         terminal.foreground_tiles[terminal_idx].1 = Some(renderable.fg);
         // A foreground-only glyph lets the tile background show through.
         if let Some(bg) = renderable.bg {
-            terminal.background_tiles[terminal_idx].0 = char_to_cp437('█');
+            terminal.background_tiles[terminal_idx].0 = background_glyph;
             terminal.background_tiles[terminal_idx].1 = Some(bg);
         }
     }
 
     // Check if there are any tiles that should be highlighted. Clear after rendering for a single frame
-    let highlighted_tiles = terminal.highlight_tiles.clone();
-    for (idx, color) in highlighted_tiles {
-        terminal.background_tiles[idx].0 = char_to_cp437('█');
-        terminal.background_tiles[idx].1 = Some(color);
+    for highlight_idx in 0..terminal.highlight_tiles.len() {
+        let (idx, color) = terminal.highlight_tiles[highlight_idx];
+        let (x, y) = terminal.idx_xy(idx as u32);
+        if terminal
+            .map_tile_at(&map, x, y)
+            .is_some_and(|map_idx| !map.visible_tiles[map_idx])
+        {
+            continue;
+        }
+        terminal.background_tiles[idx] = (background_glyph, Some(color));
     }
     terminal.highlight_tiles.clear();
 
@@ -654,13 +676,16 @@ pub fn update_sidebars(
 
 #[cfg(test)]
 mod tests {
+    use bevy::asset::AssetPlugin;
+
     use super::*;
     use crate::{
         catalog::{
             item_catalog::{test_item_catalog, REPAIR_KIT_ID},
             ship_chassis::test_catalog,
         },
-        systems::player::init_player,
+        components::rendering::{MainCamera, MouseTooltip},
+        systems::{hover_tooltip::map_tooltip, player::init_player},
     };
 
     #[test]
@@ -674,6 +699,8 @@ mod tests {
             MapTileType::Wormhole,
         ]);
         map.bake_starlight();
+        map.revealed_tiles.fill(true);
+        map.visible_tiles.fill(true);
         let starlight = map.starlight_color(1);
         assert_ne!(starlight, Color::BLACK);
 
@@ -755,6 +782,102 @@ mod tests {
             app.world().get::<Sprite>(lit_tile).unwrap().color,
             css::BLUE.into()
         );
+    }
+
+    #[test]
+    fn fog_masks_unseen_cells_and_removes_entities_and_hover_when_sight_is_lost() {
+        let terminal = Terminal::default();
+        let (width, height) = terminal.get_screen_dim();
+        let (x, y) = terminal.map_coord_to_term_coord(1, 0);
+        let remembered_cell = terminal.xy_idx(x, y);
+        let unseen_cell = terminal.xy_idx(x + 1, y);
+        let tile_size = terminal.tile_size as f32;
+        let mut window = Window {
+            resolution: (width, height).into(),
+            ..default()
+        };
+        window.set_cursor_position(Some(Vec2::new(
+            (x as f32 + 0.5) * tile_size,
+            ((terminal.terminal_height - y - 1) as f32 + 0.5) * tile_size,
+        )));
+
+        let mut map = Map::new(3, 1);
+        map.tiles.copy_from_slice(&[
+            MapTileType::Star(5800),
+            MapTileType::Planet,
+            MapTileType::Asteroids,
+        ]);
+        map.bake_starlight();
+        let remembered_light = map.starlight_color(1);
+        assert_ne!(map.starlight_color(2), Color::BLACK);
+        map.revealed_tiles[1] = true;
+        map.visible_tiles[1] = true;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Font>()
+            .init_asset_loader::<bevy::text::FontLoader>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(terminal)
+            .add_systems(Update, (map_tooltip, render_terminal).chain());
+        let world = app.world_mut();
+        world.spawn(window);
+        world.spawn((MainCamera, Camera::default(), GlobalTransform::IDENTITY));
+        world.spawn((Text2d::default(), TopSidebar));
+        let ship = world
+            .spawn((
+                Position { x: 1, y: 0 },
+                GameName {
+                    name: "Pirate".to_owned(),
+                    l_name: None,
+                },
+                Renderable {
+                    glyph: 'p',
+                    fg: Color::WHITE,
+                    bg: Some(css::BLUE.into()),
+                    render_order: 0,
+                },
+            ))
+            .id();
+        map.tile_content[1].push(ship);
+        world.insert_resource(map);
+
+        app.update();
+        let world = app.world_mut();
+        let terminal = world.resource::<Terminal>();
+        assert_eq!(
+            terminal.foreground_tiles[remembered_cell].0,
+            char_to_cp437('p')
+        );
+        assert_eq!(
+            terminal.background_tiles[remembered_cell].1,
+            Some(css::PINK.into())
+        );
+        assert_eq!(terminal.foreground_tiles[unseen_cell].0, char_to_cp437(' '));
+        assert_eq!(terminal.background_tiles[unseen_cell].1, Some(Color::BLACK));
+        let mut tooltips = world.query_filtered::<&Text2d, With<MouseTooltip>>();
+        assert_eq!(tooltips.single(world).unwrap().0, "Pirate");
+
+        world.resource_mut::<Map>().visible_tiles[1] = false;
+        world
+            .resource_mut::<Terminal>()
+            .highlight_tiles(&[(remembered_cell, css::PINK.into())]);
+        app.update();
+
+        let world = app.world();
+        let terminal = world.resource::<Terminal>();
+        assert_eq!(
+            terminal.foreground_tiles[remembered_cell],
+            (
+                char_to_cp437('O'),
+                Some(dim_remembered_color(css::SEA_GREEN.into()))
+            )
+        );
+        assert_eq!(
+            terminal.background_tiles[remembered_cell].1,
+            Some(dim_remembered_color(remembered_light))
+        );
+        assert!(tooltips.iter(world).next().is_none());
     }
 
     #[test]

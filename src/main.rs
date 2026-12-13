@@ -39,7 +39,7 @@ use crate::{
         input::{complete_wreck_search, player_input},
         inventory::{inventory_menu_input, refresh_cargo_labels, setup_inventory_menu},
         main_menu::{button_system, cleanup_menu, setup_main_menu},
-        map::init_map,
+        map::{init_map, update_player_visibility},
         map_indexing::map_indexing,
         melee::melee_combat_system,
         pirate_ai::pirate_ai,
@@ -88,8 +88,8 @@ pub enum AppState {
 }
 
 fn register_frame_systems(app: &mut App) {
-    // Draw the indexed world before player input can move a ship.
-    // RunAI refreshes the index before the next frame is drawn.
+    // Draw before player input can move a ship. RunAI refreshes the index and
+    // player visibility before the next frame is drawn.
     app.add_systems(
         Update,
         (
@@ -130,11 +130,11 @@ fn register_menu_systems(app: &mut App) {
 fn register_turn_systems(app: &mut App) {
     app.add_systems(
         OnEnter(AppState::NewGame),
-        (build_new_map, map_indexing).chain(),
+        (build_new_map, map_indexing, update_player_visibility).chain(),
     )
     .add_systems(
         OnEnter(AppState::NextLevel),
-        (build_new_map, map_indexing).chain(),
+        (build_new_map, map_indexing, update_player_visibility).chain(),
     )
     .add_systems(
         OnEnter(AppState::AwaitingInput),
@@ -146,7 +146,13 @@ fn register_turn_systems(app: &mut App) {
     )
     .add_systems(
         OnEnter(AppState::RunAI),
-        (map_indexing, pirate_ai, map_indexing).chain(),
+        (
+            map_indexing,
+            update_player_visibility,
+            pirate_ai,
+            map_indexing,
+        )
+            .chain(),
     )
     .add_systems(OnEnter(AppState::RunCombat), melee_combat_system)
     .add_systems(OnEnter(AppState::RunDamage), damage_system)

@@ -57,12 +57,14 @@ def build_diagram() -> Digraph:
         )
         navigation.node(
             "NewGame",
-            "NewGame\nEnter: build_new_map → map_indexing\nStart in empty space",
+            "NewGame\nEnter: build_new_map → map_indexing\n"
+            "then update_player_visibility\nStart in empty space",
             fillcolor="#F1F4F7",
         )
         navigation.node(
             "NextLevel",
             "NextLevel\nEnter: build_new_map → map_indexing\n"
+            "then update_player_visibility\n"
             "Clear the old level and build the next map",
             fillcolor="#F1F4F7",
         )
@@ -140,7 +142,8 @@ def build_diagram() -> Digraph:
             ("IncrementTime", "increment_time\nthen spawn_due_ambush\nthen map_indexing"),
             (
                 "RunAI",
-                "map_indexing → pirate_ai → map_indexing\n"
+                "map_indexing → update_player_visibility\n"
+                "then pirate_ai → map_indexing\n"
                 "Nearest reachable hostile\n"
                 "Target ties prefer player\n"
                 "Equal routes favor the more direct first step",

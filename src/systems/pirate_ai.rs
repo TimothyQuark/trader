@@ -169,7 +169,7 @@ mod tests {
     }
 
     fn ship(app: &mut App, x: i32, y: i32, faction: &str, ai: ShipAi) -> Entity {
-        let (_, stats, _) = test_catalog(1000)
+        let (_, stats, _, vision_range) = test_catalog(1000)
             .get(INITIAL_PLAYER_CHASSIS)
             .unwrap()
             .spawn_components();
@@ -180,6 +180,7 @@ mod tests {
                 Faction(faction.to_owned()),
                 ai,
                 stats,
+                vision_range,
                 WaitTimer { turns: 0 },
             ))
             .id()

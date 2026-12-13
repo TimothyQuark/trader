@@ -57,113 +57,58 @@ pub fn map_tooltip(
     h_query: Query<Entity, With<MouseTooltip>>,
     c_query: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
 ) {
+    trace!("---------- Updating map tooltip ----------");
+
     // Despawn all tooltips, we will recreate them every frame
     // This is wasteful, in future reuse the entities
     for entity in h_query.iter() {
         commands.entity(entity).despawn();
     }
 
-    if let Some(position) = window.cursor_position() {
-        trace!("Cursor at position x:{} y:{}", position.x, position.y);
-        let pix_x = position.x / terminal.tile_size as f32;
-        let pix_y = position.y / terminal.tile_size as f32;
-        let mouse_term_x = pix_x.floor() as u32;
-        // Invert Y because cursor_position has Y=0 at top, but terminal tiles are indexed from bottom
-        let mouse_term_y = (terminal.terminal_height - 1) - (pix_y.floor() as u32);
-        trace!("Cursor at position x:{} y:{}", pix_x, pix_y);
+    let Some(position) = window.cursor_position() else {
+        return;
+    };
+    let cell_x = (position.x / terminal.tile_size as f32) as u32;
+    let row_from_top = (position.y / terminal.tile_size as f32) as u32;
+    let Some(cell_y) = (terminal.terminal_height - 1).checked_sub(row_from_top) else {
+        return;
+    };
+    let Some(map_idx) = terminal.map_tile_at(&map, cell_x, cell_y) else {
+        return;
+    };
+    if !map.visible_tiles[map_idx] {
+        *current_ent = 0;
+        return;
+    }
 
-        // Iterate through all map tiles, and check if mouse is hovering over a tile
-        let mouse_coords = convert_cursor_to_world_coords(window, &c_query).unwrap();
-        for (map_idx, _map_tile) in map.tiles.clone().into_iter().enumerate() {
-            // Shift map_y_idx up so it is not covered by the game log. Nothing need to
-            // be done with map_x_idx for now.
-            let (map_x_idx, map_y_idx) = map.idx_xy(map_idx);
-            let (term_x_idx, term_y_idx) = terminal.map_coord_to_term_coord(map_x_idx, map_y_idx);
+    let mouse_coords = convert_cursor_to_world_coords(window, &c_query).unwrap();
+    let terminal_idx = terminal.xy_idx(cell_x, cell_y);
+    terminal.highlight_tiles(&[(terminal_idx, css::PINK.into())]);
 
-            // Check if inside the map
-            if term_x_idx < (terminal.terminal_width - terminal.right_sidebar_width)
-                && term_y_idx < terminal.terminal_height - terminal.top_sidebar_height
-                && term_y_idx >= terminal.bottom_sidebar_height
-            {
-                let tile = map.tiles[map_idx];
-                let entities = &map.tile_content[map_idx]; // Does not include terrain!
-                let terminal_idx = terminal.xy_idx(term_x_idx, term_y_idx);
-
-                // Mouse is over a map tile, highlight and check if there are entities there
-                if (mouse_term_x == term_x_idx) & (mouse_term_y == term_y_idx) {
-                    trace!(
-                        "Found a match! x:{} y:{} is a {:?} tile",
-                        term_x_idx,
-                        term_y_idx,
-                        tile
-                    );
-                    trace!("Entities found here: {:?}", entities);
-                    terminal.highlight_tiles(&[(terminal_idx, css::PINK.into())]);
-
-                    // Entities found, check for mouse click, used to decide which entity to show
-                    if entities.len() > 0 {
-                        trace!(
-                            "current_ent: {}, entities.len: {}",
-                            *current_ent,
-                            entities.len()
-                        );
-
-                        if buttons.just_pressed(MouseButton::Left) {
-                            *current_ent += 1;
-                        }
-
-                        // If mouse clicked enough, first show map tile type, and then wrap back to first entity
-                        if entities.len() == *current_ent {
-                            show_tiletype(&mut commands, &assets, tile, mouse_coords);
-                        }
-                        if entities.len() < *current_ent {
-                            // Wrap around back to first entity if mouse clicked too many times
-                            *current_ent = 0;
-                        }
-
-                        for (idx, e) in entities.iter().enumerate() {
-                            if idx == *current_ent {
-                                if entities.len() > 1 {
-                                    show_entity_info(
-                                        *e,
-                                        &mut commands,
-                                        &assets,
-                                        &query,
-                                        mouse_coords,
-                                        true,
-                                    );
-                                } else {
-                                    show_entity_info(
-                                        *e,
-                                        &mut commands,
-                                        &assets,
-                                        &query,
-                                        mouse_coords,
-                                        false,
-                                    );
-                                }
-                            }
-                        }
-                    } else {
-                        // There are no entities in this tile, reset counter to 0 and show type of tile
-                        *current_ent = 0;
-                        show_tiletype(&mut commands, &assets, tile, mouse_coords);
-                    }
-                }
-                trace!(
-                    "map_idx: {}, map_x_idx: {}, map_y_idx: {}",
-                    map_idx,
-                    map_x_idx,
-                    map_y_idx
-                );
-                trace!("term_x_idx: {}, term_y_idx: {}", term_x_idx, term_y_idx);
-            } else {
-                trace!("Cursor not inside map");
-            }
-        }
+    let entities = &map.tile_content[map_idx];
+    if entities.is_empty() {
+        *current_ent = 0;
     } else {
-        // cursor is not inside the window
-        // println!("Cursor outside window");
+        if buttons.just_pressed(MouseButton::Left) {
+            *current_ent += 1;
+        }
+        // After the last occupant, show terrain once before cycling back.
+        if *current_ent > entities.len() {
+            *current_ent = 0;
+        }
+    }
+
+    if let Some(&entity) = entities.get(*current_ent) {
+        show_entity_info(
+            entity,
+            &mut commands,
+            &assets,
+            &query,
+            mouse_coords,
+            entities.len() > 1,
+        );
+    } else {
+        show_tiletype(&mut commands, &assets, map.tiles[map_idx], mouse_coords);
     }
 }
 

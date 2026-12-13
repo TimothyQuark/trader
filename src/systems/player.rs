@@ -20,7 +20,7 @@ use crate::{
 /// Spawn the player entity
 pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
     warn!("---------- Player initialized ----------");
-    let (chassis, stats, mut cargo) = catalog
+    let (chassis, stats, mut cargo, vision_range) = catalog
         .get(INITIAL_PLAYER_CHASSIS)
         .expect("player chassis validated at startup")
         .spawn_components();
@@ -52,7 +52,7 @@ pub fn init_player(mut commands: Commands, catalog: Res<ShipChassisCatalog>) {
         })
         .insert(Position { x: 0, y: 0 })
         .insert(HealthTimer { turns: 0 })
-        .insert((chassis, stats, cargo))
+        .insert((chassis, stats, cargo, vision_range))
         .id();
 
     info!("Player ID: {}", player.index());
@@ -65,6 +65,7 @@ mod tests {
         catalog::{item_catalog::test_item_catalog, ship_chassis::test_catalog},
         components::{
             inventory::Inventory,
+            map::VisionRange,
             ships::{ShipChassis, ShipStats},
         },
     };
@@ -77,12 +78,16 @@ mod tests {
         app.update();
 
         let world = app.world_mut();
-        let (chassis, stats, cargo, faction) = world
-            .query_filtered::<(&ShipChassis, &ShipStats, &Inventory, &Faction), With<Player>>()
+        let (chassis, stats, cargo, faction, vision_range) = world
+            .query_filtered::<
+                (&ShipChassis, &ShipStats, &Inventory, &Faction, &VisionRange),
+                With<Player>,
+            >()
             .single(world)
             .unwrap();
         assert_eq!(faction.0, PLAYER_FACTION_ID);
         assert_eq!(chassis.0, INITIAL_PLAYER_CHASSIS);
+        assert_eq!(vision_range.radius, 10);
         assert_eq!(stats.fuel, 41);
         assert_eq!((stats.curr_health, stats.max_health), (14, 14));
         assert_eq!((stats.curr_shields, stats.max_shields), (6, 6));
