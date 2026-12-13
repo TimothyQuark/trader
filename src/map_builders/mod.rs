@@ -171,7 +171,7 @@ pub trait MapBuilder {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{path::Path, time::Duration};
 
     use bevy::{state::app::StatesPlugin, time::Real};
 
@@ -185,6 +185,7 @@ mod tests {
             combat::Projectile,
             inventory::{Debris, Inventory, WreckSearchState},
             map::{BlockTile, VisionRange},
+            rendering::{ImpactFlash, ImpactKind},
             ships::{Faction, Ship, ShipAi, ShipStats},
             timers::WaitTimer,
         },
@@ -268,6 +269,45 @@ mod tests {
             .resource_mut::<NextState<AppState>>()
             .set(AppState::NextLevel);
         app.update();
+    }
+
+    #[test]
+    fn impacts_survive_automatic_ticks_and_menus_until_the_player_spends_time() {
+        for action_state in [AppState::AwaitingInput, AppState::InventoryMenu] {
+            let (mut app, player) = map_test_app();
+            let world = app.world_mut();
+            let position = world.get::<Position>(player).unwrap().clone();
+            world.get_mut::<WaitTimer>(player).unwrap().turns = 2;
+            let flash = world
+                .spawn(ImpactFlash {
+                    position,
+                    started_at: Duration::ZERO,
+                    impacts: vec![ImpactKind::Shield],
+                })
+                .id();
+
+            app.update(); // IncrementTime
+            app.update(); // RunAI while the player is still waiting
+            assert!(app.world().get_entity(flash).is_ok());
+
+            for state in [
+                AppState::AwaitingInput,
+                AppState::InventoryMenu,
+                action_state,
+            ] {
+                app.world_mut()
+                    .resource_mut::<NextState<AppState>>()
+                    .set(state);
+                app.update();
+                assert!(app.world().get_entity(flash).is_ok());
+            }
+
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::RunAI);
+            app.update();
+            assert!(app.world().get_entity(flash).is_err());
+        }
     }
 
     #[test]

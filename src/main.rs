@@ -47,7 +47,10 @@ use crate::{
         player::init_player,
         ranged::{advance_projectiles, autofire_input, update_autofire},
         regen::{regen_health, regen_shields},
-        terminal::{init_terminal, render_terminal, update_sidebars, GameLog, Terminal},
+        terminal::{
+            clear_impact_flashes, init_terminal, render_terminal, update_sidebars, GameLog,
+            Terminal,
+        },
         time::{increment_time, GameTime},
     },
 };
@@ -134,6 +137,16 @@ fn register_menu_systems(app: &mut App) {
 
 fn register_turn_systems(app: &mut App) {
     app.init_resource::<PendingHits>();
+    // Impacts survive intermediate AI ticks and free menu actions until the player spends a turn.
+    for exited in [AppState::AwaitingInput, AppState::InventoryMenu] {
+        app.add_systems(
+            OnTransition {
+                exited,
+                entered: AppState::RunAI,
+            },
+            clear_impact_flashes,
+        );
+    }
     app.add_systems(
         OnEnter(AppState::NewGame),
         (build_new_map, map_indexing, update_player_visibility).chain(),

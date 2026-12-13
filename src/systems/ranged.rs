@@ -267,7 +267,7 @@ pub(crate) fn update_autofire(
                     tiles_per_tick: stats.projectile_tiles_per_tick,
                     damage: stats.ranged_dmg,
                 },
-                ProjectileTrail::new(color),
+                ProjectileTrail::new(color, origin, aim),
                 origin.clone(),
                 DeleteOnNewLevel,
             ));
