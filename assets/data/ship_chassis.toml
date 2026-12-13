@@ -1,7 +1,7 @@
 [[chassis]]
 id = "chassis_init_player"
 cargo_capacity = 1000
-vision_radius = 20 # Tiles. Chassis that omit this use 8.
+vision_radius = 10 # Tiles. Chassis that omit this use 8.
 
 [chassis.stats]
 starting_fuel = 100
