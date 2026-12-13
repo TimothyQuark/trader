@@ -1,6 +1,6 @@
 //! Components that identify terminal layers, sidebar text, and visible map entities.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 use bevy::prelude::*;
 
@@ -27,6 +27,41 @@ pub(crate) struct AnimationTile;
 
 #[derive(Component)]
 pub(crate) struct ProjectileTile;
+
+/// Shot color and the last few tiles the projectile left, nearest first.
+#[derive(Component)]
+pub(crate) struct ProjectileTrail {
+    pub color: LinearRgba,
+    pub tiles: VecDeque<Position>,
+    pub fade_started_at: Option<Duration>,
+}
+
+impl ProjectileTrail {
+    pub(crate) const MAX_TILES: usize = 3;
+
+    pub(crate) fn new(color: LinearRgba) -> Self {
+        Self {
+            color,
+            tiles: VecDeque::with_capacity(Self::MAX_TILES),
+            fade_started_at: None,
+        }
+    }
+
+    pub(crate) fn record(&mut self, position: Position) {
+        if self.tiles.len() == Self::MAX_TILES {
+            self.tiles.pop_back();
+        }
+        self.tiles.push_front(position);
+    }
+}
+
+/// A brief tint at the tile from which a shot was launched.
+#[derive(Component)]
+pub(crate) struct MuzzleFlash {
+    pub position: Position,
+    pub color: LinearRgba,
+    pub started_at: Duration,
+}
 
 /// A temporary tile highlight that follows a ship.
 #[derive(Component)]

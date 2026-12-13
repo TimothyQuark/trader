@@ -6,18 +6,20 @@ use bevy::{prelude::*, time::Real};
 
 use super::{map::Map, time::GameTime};
 use crate::{
-    catalog::faction_catalog::FactionCatalog,
+    catalog::faction_catalog::{FactionCatalog, PLAYER_FACTION_ID},
     components::{
         combat::{HitKind, PendingHit, PendingHits, PlayerAutofire, Projectile, RangedCharge},
         common::DeleteOnNewLevel,
         map::{Position, VisionRange},
-        rendering::TargetHighlight,
+        rendering::{MuzzleFlash, ProjectileTrail, TargetHighlight},
         ships::{Faction, Player, Ship, ShipAi, ShipStats},
     },
     geometry::GridRay,
 };
 
 const TARGET_HIGHLIGHT_DURATION: Duration = Duration::from_secs(3);
+const PLAYER_SHOT_COLOR: LinearRgba = LinearRgba::rgb(0.13, 0.55, 1.0);
+const HOSTILE_SHOT_COLOR: LinearRgba = LinearRgba::rgb(1.0, 0.50, 0.07);
 
 type Targets<'w, 's> = Query<
     'w,
@@ -118,33 +120,35 @@ pub(crate) fn autofire_input(
     }
 }
 
-/// Checks each crossed tile for the designated target, ignoring all other occupants and terrain.
+/// Checks the current and crossed tiles for the designated target, ignoring other occupants and terrain.
 pub(crate) fn advance_projectiles(
     mut commands: Commands,
     map: Res<Map>,
+    real_time: Res<Time<Real>>,
     mut hits: ResMut<PendingHits>,
-    mut projectiles: Query<(Entity, &mut Position, &mut Projectile), Without<Ship>>,
+    mut projectiles: Query<
+        (
+            Entity,
+            &mut Position,
+            &mut Projectile,
+            Option<&mut ProjectileTrail>,
+        ),
+        Without<Ship>,
+    >,
     ships: Query<(&Position, &ShipStats), With<Ship>>,
 ) {
     debug!("---------- Projectile Flight running ----------");
 
-    for (entity, mut position, mut projectile) in &mut projectiles {
+    for (entity, mut position, mut projectile, mut trail) in &mut projectiles {
         let target_position = ships
             .get(projectile.target)
             .ok()
             .filter(|(_, stats)| stats.curr_health > 0)
             .map(|(position, _)| position);
 
-        for _ in 0..projectile.tiles_per_tick.min(projectile.remaining_range) {
-            let next = projectile.ray.next_tile(&position);
-            if !(0..map.width as i32).contains(&next.x) || !(0..map.height as i32).contains(&next.y)
-            {
-                projectile.remaining_range = 0;
-                break;
-            }
-
-            *position = next;
-            projectile.remaining_range -= 1;
+        let steps = projectile.tiles_per_tick.min(projectile.remaining_range);
+        for step in 0..=steps {
+            // The target may have moved onto the projectile's current tile before flight runs.
             if target_position == Some(&*position) {
                 hits.push(PendingHit {
                     source: entity,
@@ -155,10 +159,32 @@ pub(crate) fn advance_projectiles(
                 projectile.remaining_range = 0;
                 break;
             }
+            if step == steps {
+                break;
+            }
+
+            let next = projectile.ray.next_tile(&position);
+            if !(0..map.width as i32).contains(&next.x) || !(0..map.height as i32).contains(&next.y)
+            {
+                projectile.remaining_range = 0;
+                break;
+            }
+
+            if let Some(trail) = trail.as_mut() {
+                trail.record(position.clone());
+            }
+            *position = next;
+            projectile.remaining_range -= 1;
         }
 
         if projectile.remaining_range == 0 {
-            commands.entity(entity).despawn();
+            if let Some(mut trail) = trail.filter(|trail| !trail.tiles.is_empty()) {
+                // Leave a visual afterglow even if the projectile hit on its first flight tick.
+                trail.fade_started_at = Some(real_time.elapsed());
+                commands.entity(entity).remove::<(Projectile, Position)>();
+            } else {
+                commands.entity(entity).despawn();
+            }
         }
     }
 }
@@ -184,8 +210,13 @@ pub(crate) fn update_autofire(
         With<Ship>,
     >,
     targets: Targets,
+    player_faction: Query<&Faction, With<Player>>,
 ) {
     debug!("---------- Autofire running ----------");
+
+    let player_faction = player_faction
+        .single()
+        .map_or(PLAYER_FACTION_ID, |faction| faction.0.as_str());
 
     for (shooter, origin, stats, faction, vision, is_player, ai, charge, autofire) in &mut shooters
     {
@@ -221,6 +252,13 @@ pub(crate) fn update_autofire(
                 continue;
             }
 
+            let color = if is_player {
+                PLAYER_SHOT_COLOR
+            } else if factions.is_hostile(player_faction, &faction.0) {
+                HOSTILE_SHOT_COLOR
+            } else {
+                LinearRgba::WHITE
+            };
             commands.spawn((
                 Projectile {
                     target,
@@ -229,7 +267,16 @@ pub(crate) fn update_autofire(
                     tiles_per_tick: stats.projectile_tiles_per_tick,
                     damage: stats.ranged_dmg,
                 },
+                ProjectileTrail::new(color),
                 origin.clone(),
+                DeleteOnNewLevel,
+            ));
+            commands.spawn((
+                MuzzleFlash {
+                    position: origin.clone(),
+                    color,
+                    started_at: real_time.elapsed(),
+                },
                 DeleteOnNewLevel,
             ));
         } else {
@@ -334,12 +381,17 @@ mod tests {
 
         combat_tick(&mut app, 25);
         let world = app.world_mut();
-        let (position, shot) = world
-            .query::<(&Position, &Projectile)>()
+        let (position, shot, trail) = world
+            .query::<(&Position, &Projectile, &ProjectileTrail)>()
             .single(world)
             .unwrap();
         assert_eq!(position, &origin);
         assert_eq!(shot.target, target);
+        assert_eq!(trail.color, PLAYER_SHOT_COLOR);
+        assert!(trail.tiles.is_empty());
+        let flash = world.query::<&MuzzleFlash>().single(world).unwrap();
+        assert_eq!(flash.position, origin);
+        assert_eq!(flash.color, PLAYER_SHOT_COLOR);
         assert_eq!(world.get::<ShipStats>(target).unwrap().curr_shields, 1);
         assert_eq!(world.get::<WaitTimer>(shooter).unwrap().turns, 7);
         world.despawn(shooter);
@@ -352,6 +404,17 @@ mod tests {
         let stats = world.get::<ShipStats>(bystander).unwrap();
         assert_eq!(stats.curr_health, stats.max_health);
         assert_eq!(world.query::<&Projectile>().iter(world).count(), 0);
+        let trail = world.query::<&ProjectileTrail>().single(world).unwrap();
+        assert_eq!(trail.color, PLAYER_SHOT_COLOR);
+        assert!(trail.fade_started_at.is_some());
+        assert_eq!(
+            trail.tiles,
+            [
+                Position { x: 3, y: 2 },
+                Position { x: 2, y: 1 },
+                Position { x: 1, y: 1 },
+            ]
+        );
     }
 
     #[test]
@@ -374,12 +437,13 @@ mod tests {
             combat_tick(&mut app, 26);
 
             let world = app.world_mut();
-            let (position, shot) = world
-                .query::<(&Position, &Projectile)>()
+            let (position, shot, trail) = world
+                .query::<(&Position, &Projectile, &ProjectileTrail)>()
                 .single(world)
                 .unwrap();
             assert_eq!(position, &Position { x: 3, y: 1 });
             assert_eq!(shot.remaining_range, 2);
+            assert_eq!(trail.color, HOSTILE_SHOT_COLOR);
             let stats = world.get::<ShipStats>(target).unwrap();
             assert_eq!(stats.curr_health, stats.max_health);
 
@@ -396,6 +460,45 @@ mod tests {
                 if returns_to_path { 2 } else { 0 }
             );
             assert_eq!(world.query::<&Projectile>().iter(world).count(), 0);
+            let trail = world.query::<&ProjectileTrail>().single(world).unwrap();
+            assert_eq!(
+                trail.tiles,
+                [
+                    Position { x: 4, y: 1 },
+                    Position { x: 3, y: 1 },
+                    Position { x: 2, y: 1 },
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_target_moving_onto_the_projectile_is_hit_but_its_trail_is_harmless() {
+        for (target_x, expected_damage) in [(3, 2), (2, 0)] {
+            let mut app = combat_app();
+            let world = app.world_mut();
+            let shooter = spawn_ship(world, Position { x: 1, y: 1 }, "player");
+            world.entity_mut(shooter).insert(Player);
+            world
+                .get_mut::<ShipStats>(shooter)
+                .unwrap()
+                .projectile_tiles_per_tick = 2;
+            let target = spawn_ship(world, Position { x: 5, y: 1 }, "pirates");
+
+            combat_tick(&mut app, 20);
+            combat_tick(&mut app, 25);
+            combat_tick(&mut app, 26);
+            let world = app.world_mut();
+            let head = world
+                .query_filtered::<&Position, With<Projectile>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(head, &Position { x: 3, y: 1 });
+            world.get_mut::<Position>(target).unwrap().x = target_x;
+
+            combat_tick(&mut app, 27);
+            let stats = app.world().get::<ShipStats>(target).unwrap();
+            assert_eq!(stats.max_health - stats.curr_health, expected_damage);
         }
     }
 

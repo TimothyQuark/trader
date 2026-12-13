@@ -17,8 +17,8 @@ use crate::{
         map::Position,
         rendering::{
             AnimationTile, BackgroundTile, BottomSidebar, BottomSidebarLine, ForegroundTile,
-            ImpactFlash, ImpactKind, ProjectileTile, Renderable, RightSidebar, RightSidebarLine,
-            TargetHighlight, TerminalTile, TopSidebar,
+            ImpactFlash, ImpactKind, MuzzleFlash, ProjectileTile, ProjectileTrail, Renderable,
+            RightSidebar, RightSidebarLine, TargetHighlight, TerminalTile, TopSidebar,
         },
         ships::{Player, Ship, ShipStats},
     },
@@ -36,6 +36,10 @@ pub const TEXT_LAYER: f32 = 5.0;
 
 const REMEMBERED_BRIGHTNESS: f32 = 0.25; // Dim remembered but not visible tiles (remaining % of original brightness)
 const PROJECTILE_PULSE_HZ: f32 = 4.0;
+const TRAIL_FADE_LENGTH: Duration = Duration::from_millis(180);
+const TRAIL_OPACITY: [f32; ProjectileTrail::MAX_TILES] = [0.85, 0.58, 0.34]; // Nearest to farthest
+const MUZZLE_FLASH_LENGTH: Duration = Duration::from_millis(220);
+const MUZZLE_FLASH_OPACITY: f32 = 0.8;
 const IMPACT_PULSE_HZ: f32 = 6.0;
 const IMPACT_FLASH_LENGTH: Duration = Duration::from_millis(300);
 const TARGET_HIGHLIGHT_COLOR: Color = Color::srgba(1.0, 0.78, 0.15, 0.42);
@@ -517,6 +521,11 @@ fn pulse(seconds: f32, frequency: f32) -> f32 {
     0.65 + 0.35 * (seconds * frequency * TAU).cos()
 }
 
+fn fade_remaining(now: Duration, started_at: Duration, length: Duration) -> Option<f32> {
+    let elapsed = now.saturating_sub(started_at);
+    (elapsed < length).then(|| 1.0 - elapsed.as_secs_f32() / length.as_secs_f32())
+}
+
 /// Composites the map and its effects, then updates terminal sprites and text.
 pub fn render_terminal(
     mut commands: Commands,
@@ -524,7 +533,9 @@ pub fn render_terminal(
     real_time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
     r_query: Query<(&Renderable, &Position), With<Renderable>>,
-    projectiles: Query<&Position, With<Projectile>>,
+    projectiles: Query<(&Position, &ProjectileTrail), With<Projectile>>,
+    trails: Query<(Entity, &ProjectileTrail)>,
+    muzzle_flashes: Query<(Entity, &MuzzleFlash)>,
     flashes: Query<(Entity, &ImpactFlash)>,
     highlights: Query<(Entity, &TargetHighlight)>,
     ships: Query<(&Position, &ShipStats), With<Ship>>,
@@ -622,15 +633,33 @@ pub fn render_terminal(
     }
 
     let now = real_time.elapsed();
+    let trail_glyph = char_to_cp437('·');
+    for (entity, trail) in &trails {
+        let fade = trail.fade_started_at.map_or(Some(1.0), |started_at| {
+            fade_remaining(now, started_at, TRAIL_FADE_LENGTH)
+        });
+        let Some(fade) = fade else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        for (position, opacity) in trail.tiles.iter().zip(TRAIL_OPACITY) {
+            if let Some(idx) = terminal.visible_cell(&map, position) {
+                let color = trail.color.with_alpha(opacity * fade);
+                terminal.projectile_tiles[idx] = Some((trail_glyph, color.into()));
+            }
+        }
+    }
+
+    // Draw all heads after the trails so a dot is never obscured by another shot's tail.
     let shot_brightness = pulse(real_time.elapsed_secs(), PROJECTILE_PULSE_HZ);
-    let shot_color = Color::linear_rgb(
-        shot_brightness,
-        0.85 * shot_brightness,
-        0.35 * shot_brightness,
-    );
     let shot_glyph = char_to_cp437('•');
-    for position in &projectiles {
+    for (position, trail) in &projectiles {
         if let Some(idx) = terminal.visible_cell(&map, position) {
+            let shot_color = Color::linear_rgb(
+                trail.color.red * shot_brightness,
+                trail.color.green * shot_brightness,
+                trail.color.blue * shot_brightness,
+            );
             terminal.projectile_tiles[idx] = Some((shot_glyph, shot_color));
         }
     }
@@ -669,6 +698,17 @@ pub fn render_terminal(
         };
         if let Some(idx) = terminal.visible_cell(&map, position) {
             terminal.animation_tiles[idx] = Some(TARGET_HIGHLIGHT_COLOR);
+        }
+    }
+
+    for (entity, flash) in &muzzle_flashes {
+        let Some(fade) = fade_remaining(now, flash.started_at, MUZZLE_FLASH_LENGTH) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        if let Some(idx) = terminal.visible_cell(&map, &flash.position) {
+            terminal.animation_tiles[idx] =
+                Some(flash.color.with_alpha(MUZZLE_FLASH_OPACITY * fade).into());
         }
     }
 
@@ -1097,21 +1137,44 @@ mod tests {
                 expires_at: Duration::from_secs(3),
             })
             .id();
-        world.spawn((
-            position.clone(),
-            Projectile {
-                target,
-                ray: GridRay::toward(&Position { x: 0, y: 0 }, &position),
-                remaining_range: 2,
-                tiles_per_tick: 1,
-                damage: 1,
-            },
-        ));
+        let origin = Position { x: 0, y: 0 };
+        let shot_color = LinearRgba::rgb(0.13, 0.55, 1.0);
+        let mut trail = ProjectileTrail::new(shot_color);
+        trail.record(origin.clone());
+        let muzzle = world
+            .spawn(MuzzleFlash {
+                position: origin.clone(),
+                color: shot_color,
+                started_at: Duration::ZERO,
+            })
+            .id();
+        let projectile = world
+            .spawn((
+                position.clone(),
+                Projectile {
+                    target,
+                    ray: GridRay::toward(&origin, &position),
+                    remaining_range: 2,
+                    tiles_per_tick: 1,
+                    damage: 1,
+                },
+                trail,
+            ))
+            .id();
 
         app.update();
         let terminal = app.world().resource::<Terminal>();
         let (glyph, bright) = terminal.projectile_tiles[cell].unwrap();
         assert_eq!(glyph, char_to_cp437('•'));
+        assert_eq!(bright.to_linear(), shot_color);
+        assert_eq!(
+            terminal.projectile_tiles[cell - 1].unwrap().0,
+            char_to_cp437('·')
+        );
+        assert_eq!(
+            terminal.animation_tiles[cell - 1],
+            Some(shot_color.with_alpha(MUZZLE_FLASH_OPACITY).into())
+        );
         assert_eq!(terminal.foreground_tiles[cell].0, char_to_cp437('p'));
         assert_eq!(terminal.animation_tiles[cell], Some(TARGET_HIGHLIGHT_COLOR));
 
@@ -1119,11 +1182,14 @@ mod tests {
             .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_millis(125));
         app.world_mut().get_mut::<Position>(target).unwrap().x = 2;
+        app.world_mut().resource_mut::<Map>().visible_tiles[0] = false;
         app.update();
         let terminal = app.world().resource::<Terminal>();
         let (_, dim) = terminal.projectile_tiles[cell].unwrap();
         assert!(dim.to_linear().red > 0.0);
         assert!(dim.to_linear().red < bright.to_linear().red);
+        assert_eq!(terminal.projectile_tiles[cell - 1], None);
+        assert_eq!(terminal.animation_tiles[cell - 1], None);
         assert_eq!(terminal.animation_tiles[cell], None);
         assert_eq!(
             terminal.animation_tiles[cell + 1],
@@ -1148,8 +1214,22 @@ mod tests {
             .resource_mut::<Time<Real>>()
             .advance_by(IMPACT_FLASH_LENGTH);
         app.update();
+        assert!(app.world().get_entity(muzzle).is_err());
         let (_, color) = app.world().resource::<Terminal>().projectile_tiles[cell].unwrap();
         assert!(color.to_linear().red > color.to_linear().blue);
+
+        let world = app.world_mut();
+        let now = world.resource::<Time<Real>>().elapsed();
+        world
+            .entity_mut(projectile)
+            .remove::<(Projectile, Position)>();
+        world
+            .get_mut::<ProjectileTrail>(projectile)
+            .unwrap()
+            .fade_started_at = Some(now);
+        world.resource_mut::<Map>().visible_tiles[0] = true;
+        app.update();
+        assert!(app.world().resource::<Terminal>().projectile_tiles[cell - 1].is_some());
 
         app.world_mut()
             .resource_mut::<Time<Real>>()
@@ -1157,6 +1237,7 @@ mod tests {
         app.update();
         let world = app.world();
         assert!(world.get_entity(flash).is_err());
+        assert!(world.get_entity(projectile).is_err());
         assert!(world.get::<TargetHighlight>(observer).is_none());
         assert_eq!(world.resource::<Terminal>().animation_tiles[cell + 1], None);
     }
